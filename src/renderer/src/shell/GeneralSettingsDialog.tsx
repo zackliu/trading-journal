@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { AiAccessSettings, AiAccessStatus, AiPromptTemplate } from '../../../shared/aiAccess';
 import { Icon } from './icons';
+import { useOverlay } from './overlays';
 
 interface Props {
   dataDir: string | null;
@@ -18,7 +19,6 @@ interface Props {
  * the OS user-data folder.
  */
 export function GeneralSettingsDialog({ dataDir, busy, error, onChange, onReveal, onClose }: Props): JSX.Element {
-  const closeRef = useRef(onClose);
   const [activePage, setActivePage] = useState<'general' | 'ai'>('general');
   const [aiStatus, setAiStatus] = useState<AiAccessStatus | null>(null);
   const [aiSettings, setAiSettings] = useState<AiAccessSettings | null>(null);
@@ -26,14 +26,7 @@ export function GeneralSettingsDialog({ dataDir, busy, error, onChange, onReveal
   const [aiError, setAiError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [confirmFullRead, setConfirmFullRead] = useState(false);
-  closeRef.current = onClose;
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') closeRef.current();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  useOverlay(onClose);
 
   useEffect(() => {
     let alive = true;

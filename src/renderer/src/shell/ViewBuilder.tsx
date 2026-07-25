@@ -7,6 +7,7 @@ import type {
   TagPredicate,
   ViewQuery,
 } from '../../../shared/domain';
+import { useOverlay } from './overlays';
 
 interface Props {
   groups: TagGroupView[];
@@ -40,6 +41,8 @@ export function ViewBuilder(props: Props): JSX.Element {
   const [query, setQuery] = useState<ViewQuery>(props.initial);
   const [name, setName] = useState('');
   const [valueCache, setValueCache] = useState<Record<string, string[]>>({});
+
+  useOverlay(props.onClose);
 
   const groupLabel = (id: string): string => props.groups.find((g) => g.id === id)?.label ?? id;
 

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { StatsPopulation, StatsScope, TagGroupView, TagPredicate } from '../../../shared/domain';
+import { useOverlay } from './overlays';
 
 interface Props {
   groups: TagGroupView[];
@@ -17,6 +18,7 @@ function annotationPredicates(population: StatsPopulation): TagPredicate[] {
 export function StatsSampleDialog(props: Props): JSX.Element {
   const [entry, setEntry] = useState<TagPredicate[]>(props.initial.entry);
   const [annotation, setAnnotation] = useState<TagPredicate[]>(annotationPredicates(props.initial.population));
+  useOverlay(props.onClose);
   const predicates = (level: Level): TagPredicate[] => (level === 'entry' ? entry : annotation);
   const update = (level: Level, next: TagPredicate[]): void => {
     if (level === 'entry') setEntry(next);

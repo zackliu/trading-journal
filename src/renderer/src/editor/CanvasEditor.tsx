@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { blockingOverlayOpen } from '../shell/overlays';
 import { CanvasController } from './canvasController';
 
 interface Props {
@@ -71,6 +72,9 @@ export function CanvasEditor({ entryId, onReady, onLoaded, onLoadError, onWheelN
     resizeObs.observe(stage);
 
     const onKey = (e: KeyboardEvent): void => {
+      // Behind an open dialog the page is not visible, so deleting the selection there would be an
+      // invisible (and auto-saved) edit. The dialog owns the keyboard until it closes.
+      if (blockingOverlayOpen()) return;
       if ((e.key === 'Delete' || e.key === 'Backspace') && !isTextTarget(e.target)) {
         controller.deleteSelected();
       }

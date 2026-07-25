@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Tag, TagGroupView } from '../../../shared/domain';
+import { useOverlay } from './overlays';
 
 interface Props {
   /** The declared vocabulary (registry groups + values), in the user's Settings order. */
@@ -94,20 +95,17 @@ function GroupQuickPick({
     return () => ro.disconnect();
   }, [group.values, selected]);
 
+  useOverlay(() => setOpen(false), { active: open, blocking: false });
+
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent): void => {
       if (!drawerRef.current?.contains(e.target as Node)) setOpen(false);
     };
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') setOpen(false);
-    };
     const timer = window.setTimeout(() => window.addEventListener('mousedown', onDown), 0);
-    window.addEventListener('keydown', onKey);
     return () => {
       window.clearTimeout(timer);
       window.removeEventListener('mousedown', onDown);
-      window.removeEventListener('keydown', onKey);
     };
   }, [open]);
 

@@ -1,4 +1,5 @@
 import {
+  ActiveSelection,
   Canvas,
   FabricImage,
   Line,
@@ -1226,8 +1227,27 @@ export class CanvasController {
     return this.canvas.getObjects().filter((o) => !isChrome(o) && !isGhost(o));
   }
 
+  /**
+   * One object's durable representation, always in PAGE coordinates. While a multi-selection is live
+   * Fabric re-bases its members into the transient ActiveSelection's own coordinate space, so a plain
+   * `toObject()` would write selection-relative left/top into the saved document and every drawing in
+   * that selection would jump the next time the review is opened. The selection is a UI artifact; the
+   * document is always canvas space, so serialize through the group transform and restore the object
+   * to the selection's space untouched.
+   */
+  private objectJson(obj: FabricObject): Record<string, unknown> {
+    const group = obj.group;
+    if (!group) return obj.toObject([...TJ_PROPS]) as Record<string, unknown>;
+    const inSelection = obj.calcOwnMatrix();
+    util.sendObjectToPlane(obj, group.calcTransformMatrix());
+    const data = obj.toObject([...TJ_PROPS]) as Record<string, unknown>;
+    util.applyTransformToObject(obj, inSelection);
+    obj.setCoords();
+    return data;
+  }
+
   private objectsJson(objs: FabricObject[], withPage: boolean): string {
-    const data: Record<string, unknown> = { version: '6', objects: objs.map((o) => o.toObject([...TJ_PROPS])) };
+    const data: Record<string, unknown> = { version: '6', objects: objs.map((o) => this.objectJson(o)) };
     if (withPage) data.tjPage = { width: this.pageW, height: this.pageH };
     return JSON.stringify(data);
   }
@@ -1591,21 +1611,29 @@ export class CanvasController {
    */
   private handleDrop(): void {
     const home = this.dragHome;
-    if (!home || !this.canvas.getObjects().includes(home.obj)) return;
+    if (!home) return;
     const obj = home.obj;
+    // Dragging several drawings at once reports Fabric's transient ActiveSelection, which never lives
+    // in the canvas object list — only a real object that vanished mid-drag aborts the drop. Without
+    // this the whole move was silently dropped (mouse:up suppresses Fabric's own object:modified).
+    const selection = obj instanceof ActiveSelection ? obj : null;
+    if (!selection && !this.canvas.getObjects().includes(obj)) return;
+    // The region rules read every dropped drawing, so a multi-selection can never sneak a page drawing
+    // into the locked palette just because the group's centre happened to stay on the page.
+    const dropped = selection ? selection.getObjects() : [obj];
+    const landedInStrip = dropped.filter((o) => this.regionOf(o) === 'strip');
     const end = this.regionOf(obj);
-    const isImg = obj instanceof FabricImage;
 
     if (this.paletteLocked) {
-      if (end === 'strip') this.snapBack(obj, home); // locked: can't add to the palette by dragging in
-    } else if (isImg && end === 'strip') {
+      if (landedInStrip.length > 0) this.snapBack(obj, home); // locked: can't add to the palette by dragging in
+    } else if (landedInStrip.some((o) => o instanceof FabricImage)) {
       this.snapBack(obj, home); // screenshots can't become stamps
     }
     // Otherwise the palette is unlocked and the canvas behaves as one continuous surface: a stamp
     // dragged onto the page MOVES out of the palette, a drawing dragged into the strip becomes a
     // stamp, and a same-region drag just rearranges — all kept exactly where they were dropped.
 
-    if (home.region === 'strip' && end === 'page') {
+    if (!selection && home.region === 'strip' && end === 'page') {
       this.insertAtLayer(obj, tjMeta(obj).tjLayerId ?? this.highestLayerId(), 'top');
     }
     obj.setCoords();

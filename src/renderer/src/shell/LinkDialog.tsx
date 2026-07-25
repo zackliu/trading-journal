@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useOverlay } from './overlays';
 
 interface Props {
   initialText: string;
@@ -15,8 +16,8 @@ export function LinkDialog(props: Props): JSX.Element {
   const [checking, setChecking] = useState(false);
   const [saving, setSaving] = useState(false);
   const requestRef = useRef(0);
-  const cancelRef = useRef(props.onCancel);
-  cancelRef.current = props.onCancel;
+
+  useOverlay(props.onCancel);
 
   useEffect(() => {
     const request = ++requestRef.current;
@@ -32,14 +33,6 @@ export function LinkDialog(props: Props): JSX.Element {
       setValidation(message);
     });
   }, [link, props.validateLink]);
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') cancelRef.current();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
 
   const save = async (): Promise<void> => {
     if (!text || checking || validation || saving) return;

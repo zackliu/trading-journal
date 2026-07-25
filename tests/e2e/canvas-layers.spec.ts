@@ -264,12 +264,16 @@ test('a stamp keeps its strip position while its selected target layer controls 
       version: '6',
       objects: [
         {
-          type: 'Rect',
+          type: 'MeasuredMove',
           left: 3120,
           top: 120,
           width: 100,
           height: 70,
-          fill: '#ff0000',
+          fill: '',
+          stroke: '#ff0000',
+          strokeWidth: 3,
+          mmFlipX: false,
+          mmFlipY: false,
           tjId: 'layered-stamp',
           tjTags: [],
           tjLayerId: BASE_CANVAS_LAYER_ID,
@@ -290,7 +294,12 @@ test('a stamp keeps its strip position while its selected target layer controls 
   await expect(page.getByTestId('context-menu')).toHaveCount(0);
 
   await page.getByTestId('stamp-lock').click();
-  await canvas.click({ position: pos(box, 3170, 155), button: 'right', force: true });
+  await canvas.hover({ position: pos(box, 3170, 155), force: true });
+  await page.mouse.down({ button: 'right' });
+  await expect(page.getByTestId('context-menu')).toBeVisible();
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+  await page.mouse.up({ button: 'right' });
+  await expect(page.getByTestId('context-menu')).toBeVisible();
   await expect(page.getByTestId('menu-layer-info')).toContainText('基层');
   await expect(page.getByTestId('menu-stamp-layer')).toContainText('选择图层');
   await expect(page.getByTestId('menu-stamp-layer')).toContainText('基层');

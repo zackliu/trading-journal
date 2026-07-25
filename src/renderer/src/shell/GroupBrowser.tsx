@@ -2,6 +2,7 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 're
 import type { EntrySummary, Tag, TagGroupView } from '../../../shared/domain';
 import { ContextMenu, type MenuItem } from './ContextMenu';
 import { Icon } from './icons';
+import { useOverlay } from './overlays';
 import { Thumbnails } from './Thumbnails';
 
 /** One accordion bucket in the pivot browse: a group value (with `tag`) or a year-month (no `tag`). */
@@ -67,9 +68,22 @@ export const GroupBrowser = forwardRef<GroupBrowserHandle, Props>(function Group
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const railRef = useRef<HTMLDivElement>(null);
+  const pivotRef = useRef<HTMLDivElement>(null);
 
   // A fresh pivot starts fully expanded.
   useEffect(() => setCollapsed(new Set()), [pivot]);
+
+  // The pivot dropdown is a popover: Escape or any press outside it puts it away, so it can never be
+  // left hanging over the rail after the user's attention has moved on.
+  useOverlay(() => setOpen(false), { active: open, blocking: false });
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent): void => {
+      if (!pivotRef.current?.contains(event.target as Node)) setOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown, true);
+    return () => window.removeEventListener('pointerdown', onPointerDown, true);
+  }, [open]);
 
   // Reveal a wheel target that sits in a collapsed bucket: expand that exact occurrence's bucket.
   useImperativeHandle(
@@ -142,7 +156,7 @@ export const GroupBrowser = forwardRef<GroupBrowserHandle, Props>(function Group
           </button>
         </div>
       ) : null}
-      <div className="pivot">
+      <div className="pivot" ref={pivotRef}>
         <button
           type="button"
           className="pivot__btn"

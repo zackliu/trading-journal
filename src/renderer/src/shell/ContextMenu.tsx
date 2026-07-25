@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Icon, type IconName } from './icons';
+import { useOverlay } from './overlays';
 
 export interface MenuItem {
   label: string;
@@ -23,23 +24,17 @@ interface Props {
 /** A minimal right-click menu anchored at the cursor; closes on any outside interaction. */
 export function ContextMenu({ x, y, items, onClose }: Props): JSX.Element {
   const [openSubmenu, setOpenSubmenu] = useState<string | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  useOverlay(onClose, { blocking: false });
   useEffect(() => {
-    const close = (): void => onClose();
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') onClose();
+    const onPointerDown = (event: PointerEvent): void => {
+      if (!menuRef.current?.contains(event.target as Node)) onClose();
     };
-    // Defer the dismiss listeners a tick so the opening right-click can't close it.
-    const timer = window.setTimeout(() => {
-      window.addEventListener('click', close);
-      window.addEventListener('contextmenu', close);
-    }, 0);
-    window.addEventListener('keydown', onKey);
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener('click', close);
-      window.removeEventListener('contextmenu', close);
-      window.removeEventListener('keydown', onKey);
-    };
+    // The menu opens during Fabric's right-button pointerdown. The corresponding native contextmenu
+    // may not arrive until mouseup, especially after a human-length press, so it must never dismiss
+    // the menu. A later pointerdown outside is the next genuine interaction and closes it cleanly.
+    window.addEventListener('pointerdown', onPointerDown, true);
+    return () => window.removeEventListener('pointerdown', onPointerDown, true);
   }, [onClose]);
 
   const left = Math.max(8, Math.min(x, window.innerWidth - 220));
@@ -117,6 +112,7 @@ export function ContextMenu({ x, y, items, onClose }: Props): JSX.Element {
 
   return (
     <div
+      ref={menuRef}
       className="ctxmenu"
       data-testid="context-menu"
       style={{ left, top }}

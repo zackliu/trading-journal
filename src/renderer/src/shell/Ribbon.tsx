@@ -138,7 +138,7 @@ export function Ribbon(props: RibbonProps): JSX.Element {
   const { entryOpen, hasSelection, style, selectedAnnotation, onActiveTabChange } = props;
   const active = props.activeTab;
   const annId = selectedAnnotation?.id ?? null;
-  const tabs = annId ? [...BASE_TABS, 'Annotation'] : BASE_TABS;
+  const tabs: RibbonTab[] = annId ? [...BASE_TABS, 'Annotation'] : BASE_TABS;
   const selectedMeasure = props.resultDimensions.find((dimension) => dimension.id === props.statsDimension);
   const statsSample = props.statsScope
     ? `${props.statsScope.entry.length === 0 ? 'All entries' : `${props.statsScope.entry.length} entry condition${props.statsScope.entry.length === 1 ? '' : 's'}`} · ${

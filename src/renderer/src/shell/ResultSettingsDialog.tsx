@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { ArchivedResults, ResultDimension, ResultDimensionView } from '../../../shared/domain';
 import { ConfirmDialog } from './ConfirmDialog';
 import { EditableName } from './EditableName';
+import { useOverlay } from './overlays';
 import { slugify } from './slug';
 import { Icon } from './icons';
 
@@ -34,6 +35,8 @@ export function ResultSettingsDialog(props: Props): JSX.Element {
   const [type, setType] = useState<'string' | 'number'>('string');
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<PendingDelete | null>(null);
+
+  useOverlay(props.onClose);
 
   const addDimension = (): void => {
     const id = slugify(label);

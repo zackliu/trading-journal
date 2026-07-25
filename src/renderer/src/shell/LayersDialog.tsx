@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { CanvasLayer, CanvasLayerDeletionImpact, CanvasLayerUsage } from '../../../shared/domain';
 import { ConfirmDialog } from './ConfirmDialog';
 import { EditableName } from './EditableName';
 import { Icon } from './icons';
+import { useOverlay } from './overlays';
 
 interface Props {
   layers: CanvasLayer[];
@@ -22,16 +23,8 @@ export function LayersDialog(props: Props): JSX.Element {
   const [usage, setUsage] = useState<CanvasLayerUsage[] | null>(null);
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [dropIndex, setDropIndex] = useState<number | null>(null);
-  const closeRef = useRef(props.onClose);
-  closeRef.current = props.onClose;
 
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape' && !pending) closeRef.current();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [pending]);
+  useOverlay(props.onClose);
 
   useEffect(() => {
     let active = true;

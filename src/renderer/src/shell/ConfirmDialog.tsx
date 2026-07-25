@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useOverlay } from './overlays';
 
 interface Props {
   title: string;
@@ -10,16 +10,7 @@ interface Props {
 
 /** A small confirmation modal shown before archiving a vocabulary entry that reviews still use. */
 export function ConfirmDialog(props: Props): JSX.Element {
-  const cancelRef = useRef(props.onCancel);
-  cancelRef.current = props.onCancel;
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') cancelRef.current();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  useOverlay(props.onCancel);
 
   return (
     <div className="modal confirm-scrim" data-testid="confirm-dialog" onMouseDown={() => props.onCancel()}>

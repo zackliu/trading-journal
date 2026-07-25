@@ -50,6 +50,7 @@ import { SettingsDialog } from './shell/SettingsDialog';
 import { ResultSettingsDialog } from './shell/ResultSettingsDialog';
 import { GeneralSettingsDialog } from './shell/GeneralSettingsDialog';
 import { LayersDialog } from './shell/LayersDialog';
+import { blockingOverlayOpen } from './shell/overlays';
 import { SetupGate } from './shell/SetupGate';
 import { ViewBuilder } from './shell/ViewBuilder';
 import { StatusBar } from './shell/StatusBar';
@@ -1214,6 +1215,7 @@ export function App(): JSX.Element {
   // Ctrl/Cmd+N creates a new blank review.
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
+      if (blockingOverlayOpen()) return; // a dialog owns the keyboard; don't navigate away underneath it
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'n') {
         e.preventDefault();
         void createNew();
@@ -1373,6 +1375,7 @@ export function App(): JSX.Element {
   // Undo/redo bypass the history, so persist the result to keep the DB + thumbnail in step with the page.
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
+      if (blockingOverlayOpen()) return; // undoing a page the dialog is covering would be invisible
       if (!(e.ctrlKey || e.metaKey)) return;
       const key = e.key.toLowerCase();
       if (key !== 'z' && key !== 'y') return;

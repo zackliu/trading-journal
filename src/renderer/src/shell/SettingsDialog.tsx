@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import type { ArchivedVocab, TagGroup, TagGroupView, TagValue } from '../../../shared/domain';
 import { ConfirmDialog } from './ConfirmDialog';
 import { EditableName } from './EditableName';
 import { Icon } from './icons';
+import { useOverlay } from './overlays';
 import { slugify } from './slug';
 import { SortableList, type DragHandle } from './SortableList';
 
@@ -18,6 +19,8 @@ interface Props {
   onReorderValues: (groupId: string, values: string[]) => void;
   onRestoreGroup: (id: string) => void;
   onRestoreValue: (groupId: string, value: string) => void;
+  onPurgeGroup: (id: string) => void;
+  onPurgeValue: (groupId: string, value: string) => void;
   onClose: () => void;
 }
 
@@ -38,8 +41,7 @@ export function SettingsDialog(props: Props): JSX.Element {
   const [groupName, setGroupName] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<PendingDelete | null>(null);
-  const closeRef = useRef(props.onClose);
-  closeRef.current = props.onClose;
+  useOverlay(props.onClose);
 
   const requestDeleteGroup = (group: TagGroupView): void => {
     const count = group.values.reduce((n, v) => n + v.count, 0);
@@ -56,14 +58,6 @@ export function SettingsDialog(props: Props): JSX.Element {
     else props.onDeleteValue(pending.groupId, pending.value);
     setPending(null);
   };
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') closeRef.current();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
 
   const addGroup = (): void => {
     const label = groupName.trim();
