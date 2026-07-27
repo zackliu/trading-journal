@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
+import type { AppearanceSettings } from '../../../shared/appearance';
 import { blockingOverlayOpen } from '../shell/overlays';
 import { CanvasController } from './canvasController';
 
 interface Props {
   entryId: string;
+  /** How the derived browse highlight is painted (machine-local preference). */
+  appearance: AppearanceSettings;
   onReady: (controller: CanvasController) => void;
   onLoaded?: (entryId: string) => void;
   /** The review could not be loaded (e.g. a screenshot file is missing / still syncing). */
@@ -19,11 +22,12 @@ function isTextTarget(target: EventTarget | null): boolean {
   );
 }
 
-export function CanvasEditor({ entryId, onReady, onLoaded, onLoadError, onWheelNavigate }: Props): JSX.Element {
+export function CanvasEditor({ entryId, appearance, onReady, onLoaded, onLoadError, onWheelNavigate }: Props): JSX.Element {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [loaded, setLoaded] = useState(false);
+  const controllerRef = useRef<CanvasController | null>(null);
 
   useEffect(() => {
     const el = canvasRef.current;
@@ -31,6 +35,7 @@ export function CanvasEditor({ entryId, onReady, onLoaded, onLoadError, onWheelN
     if (!el || !stage) return;
 
     const controller = new CanvasController(el);
+    controllerRef.current = controller;
     onReady(controller);
     let disposed = false;
 
@@ -86,8 +91,13 @@ export function CanvasEditor({ entryId, onReady, onLoaded, onLoadError, onWheelN
       resizeObs.disconnect();
       window.removeEventListener('keydown', onKey);
       controller.dispose();
+      controllerRef.current = null;
     };
   }, [entryId, onReady, onLoaded, onLoadError]);
+
+  useEffect(() => {
+    controllerRef.current?.setHighlightAppearance(appearance);
+  }, [appearance, entryId]);
 
   // Wheel over the stage scrolls it; once it can't scroll further that way (or the page fits with no
   // scrollbar), the wheel steps to the previous / next review. React's onWheel is passive and can't

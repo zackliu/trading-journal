@@ -1,25 +1,62 @@
 import { useEffect, useState } from 'react';
 import type { AiAccessSettings, AiAccessStatus, AiPromptTemplate } from '../../../shared/aiAccess';
+import {
+  HIGHLIGHT_ACCENTS,
+  HIGHLIGHT_STYLES,
+  type AppearanceSettings,
+  type HighlightAccent,
+  type HighlightStyle,
+} from '../../../shared/appearance';
+import { highlightAccentCss } from '../editor/highlight';
+import { HighlightPreview } from './HighlightPreview';
 import { Icon } from './icons';
 import { useOverlay } from './overlays';
+
+const STYLE_COPY: Record<HighlightStyle, { name: string; hint: string }> = {
+  pulse: { name: '脉冲光环', hint: '光环落定在标注上，向外泛出两圈涟漪' },
+  focus: { name: '对焦框', hint: '四角括号向内合拢，像相机对焦' },
+  trace: { name: '流转描边', hint: '一点光绕行一周描出轮廓，再整圈亮起' },
+  halo: { name: '柔光晕', hint: '边界外的一层柔和光晕，最安静' },
+};
+
+const ACCENT_COPY: Record<HighlightAccent, string> = {
+  azure: '蔚蓝',
+  amber: '琥珀',
+  teal: '青碧',
+  violet: '紫罗兰',
+  rose: '玫瑰',
+};
 
 interface Props {
   dataDir: string | null;
   busy: boolean;
   error: string | null;
+  appearance: AppearanceSettings;
+  onChangeAppearance: (appearance: AppearanceSettings) => void;
   onChange: () => void;
   onReveal: () => void;
   onClose: () => void;
 }
 
 /**
- * General settings (Home → Settings → General): shows where the journal data folder currently lives
- * and lets the user move it. Changing the folder points the app at the new location as-is (no copy of
- * existing data) and reloads; the app-config pointer that remembers this choice lives separately under
- * the OS user-data folder.
+ * App-level settings (Home → Settings → General). Three pages, all of them machine-local rather than
+ * journal data: where the journal data folder lives, how the derived browse highlight is painted, and
+ * the read-only AI Access companion. Changing the folder points the app at the new location as-is (no
+ * copy of existing data) and reloads; the app-config file that remembers these choices lives separately
+ * under the OS user-data folder.
  */
-export function GeneralSettingsDialog({ dataDir, busy, error, onChange, onReveal, onClose }: Props): JSX.Element {
-  const [activePage, setActivePage] = useState<'general' | 'ai'>('general');
+export function GeneralSettingsDialog({
+  dataDir,
+  busy,
+  error,
+  appearance,
+  onChangeAppearance,
+  onChange,
+  onReveal,
+  onClose,
+}: Props): JSX.Element {
+  const [activePage, setActivePage] = useState<'general' | 'appearance' | 'ai'>('general');
+  const [replayKey, setReplayKey] = useState(0);
   const [aiStatus, setAiStatus] = useState<AiAccessStatus | null>(null);
   const [aiSettings, setAiSettings] = useState<AiAccessSettings | null>(null);
   const [aiBusy, setAiBusy] = useState(false);
@@ -162,6 +199,17 @@ export function GeneralSettingsDialog({ dataDir, busy, error, onChange, onReveal
           <button
             type="button"
             role="tab"
+            aria-selected={activePage === 'appearance'}
+            aria-controls="settings-page-appearance"
+            className="settings__page-tab"
+            data-testid="settings-tab-appearance"
+            onClick={() => setActivePage('appearance')}
+          >
+            Appearance
+          </button>
+          <button
+            type="button"
+            role="tab"
             aria-selected={activePage === 'ai'}
             aria-controls="settings-page-ai"
             className="settings__page-tab"
@@ -196,7 +244,80 @@ export function GeneralSettingsDialog({ dataDir, busy, error, onChange, onReveal
               等同步目录，请避免在两台机器上同时打开，以免同步过程中损坏数据。
             </p>
           </section>
-          ) : (
+          ) : null}
+
+          {activePage === 'appearance' ? (
+          <section
+            className="general__section"
+            id="settings-page-appearance"
+            role="tabpanel"
+            data-testid="settings-page-appearance"
+          >
+            <h3 className="general__section-title">Tag highlight</h3>
+            <p className="general__note general__note--lead">
+              从某个分类桶打开一条复盘时，携带该标签的标注会被短暂点亮。它只是渲染层的瞬时效果——不改动画面、不写入复盘、不进缩略图。
+            </p>
+
+            <div className="hlpreview">
+              <HighlightPreview appearance={appearance} replayKey={replayKey} />
+              <button
+                type="button"
+                className="hlpreview__replay"
+                data-testid="highlight-replay"
+                onClick={() => setReplayKey((key) => key + 1)}
+              >
+                <Icon name="undo" /> 重放
+              </button>
+            </div>
+
+            <div className="general__label">效果</div>
+            <div className="hlstyles" role="radiogroup" aria-label="Highlight style">
+              {HIGHLIGHT_STYLES.map((style) => (
+                <button
+                  type="button"
+                  role="radio"
+                  key={style}
+                  className="hlstyle"
+                  aria-checked={appearance.highlightStyle === style}
+                  data-testid={`highlight-style-${style}`}
+                  onClick={() => {
+                    onChangeAppearance({ ...appearance, highlightStyle: style });
+                    setReplayKey((key) => key + 1);
+                  }}
+                >
+                  <span className="hlstyle__name">{STYLE_COPY[style].name}</span>
+                  <span className="hlstyle__hint">{STYLE_COPY[style].hint}</span>
+                </button>
+              ))}
+            </div>
+
+            <div className="general__label">颜色</div>
+            <div className="hlaccents" role="radiogroup" aria-label="Highlight accent">
+              {HIGHLIGHT_ACCENTS.map((accent) => (
+                <button
+                  type="button"
+                  role="radio"
+                  key={accent}
+                  className="hlaccent"
+                  aria-checked={appearance.highlightAccent === accent}
+                  title={ACCENT_COPY[accent]}
+                  data-testid={`highlight-accent-${accent}`}
+                  onClick={() => {
+                    onChangeAppearance({ ...appearance, highlightAccent: accent });
+                    setReplayKey((key) => key + 1);
+                  }}
+                >
+                  <span className="hlaccent__dot" style={{ background: highlightAccentCss(accent) }} />
+                  {ACCENT_COPY[accent]}
+                </button>
+              ))}
+            </div>
+
+            <p className="general__note">这项设置保存在本机的应用配置里，不属于复盘数据，也不会随日志文件夹同步。</p>
+          </section>
+          ) : null}
+
+          {activePage === 'ai' ? (
           <section
             className="general__section ai-access"
             id="settings-page-ai"
@@ -387,7 +508,7 @@ export function GeneralSettingsDialog({ dataDir, busy, error, onChange, onReveal
             ) : null}
             {aiError || aiStatus?.error ? <p className="general__error">{aiError ?? aiStatus?.error}</p> : null}
           </section>
-          )}
+          ) : null}
         </div>
       </div>
     </div>

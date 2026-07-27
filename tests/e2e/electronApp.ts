@@ -26,6 +26,7 @@ import type {
   ViewQuery,
   WorkspaceState,
 } from '../../src/shared/domain';
+import type { AppearanceSettings } from '../../src/shared/appearance';
 import type { IpcApi } from '../../src/shared/ipc';
 
 export interface LaunchedApp {
@@ -296,4 +297,7 @@ export const store = {
 
   setWorkspaceFolder: (page: Page, dir: string): Promise<WorkspaceState> =>
     page.evaluate((d) => (globalThis as unknown as WindowWithApi).api.setWorkspaceFolder(d), dir),
+
+  getAppearance: (page: Page): Promise<AppearanceSettings> =>
+    page.evaluate(() => (globalThis as unknown as WindowWithApi).api.getAppearance()),
 };

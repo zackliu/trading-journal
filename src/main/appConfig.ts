@@ -2,6 +2,7 @@ import { app } from 'electron';
 import { accessSync, constants, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AiPromptTemplate } from '../shared/aiAccess';
+import { DEFAULT_APPEARANCE, isHighlightAccent, isHighlightStyle, type AppearanceSettings } from '../shared/appearance';
 import type { WorkspaceState } from '../shared/domain';
 
 /**
@@ -15,6 +16,7 @@ import type { WorkspaceState } from '../shared/domain';
  */
 export interface AppConfig {
   dataDir?: string;
+  appearance?: AppearanceSettings;
   aiAccess?: {
     port?: number;
     encryptedAccessKey?: string;
@@ -34,13 +36,26 @@ export function readConfig(): AppConfig {
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
       const record = parsed as Record<string, unknown>;
       const dataDir = typeof record.dataDir === 'string' && record.dataDir.trim() ? record.dataDir : undefined;
+      const appearance = parseAppearanceConfig(record.appearance);
       const aiAccess = parseAiAccessConfig(record.aiAccess);
-      return { ...(dataDir ? { dataDir } : {}), ...(aiAccess ? { aiAccess } : {}) };
+      return { ...(dataDir ? { dataDir } : {}), ...(appearance ? { appearance } : {}), ...(aiAccess ? { aiAccess } : {}) };
     }
   } catch {
     // No config yet (first run) or unreadable — treated as unset.
   }
   return {};
+}
+
+/** The stored halo preference, falling back per field so an unknown / older value never blocks startup. */
+function parseAppearanceConfig(raw: unknown): AppearanceSettings | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const record = raw as Record<string, unknown>;
+  return {
+    highlightStyle: isHighlightStyle(record.highlightStyle) ? record.highlightStyle : DEFAULT_APPEARANCE.highlightStyle,
+    highlightAccent: isHighlightAccent(record.highlightAccent)
+      ? record.highlightAccent
+      : DEFAULT_APPEARANCE.highlightAccent,
+  };
 }
 
 function parseAiAccessConfig(raw: unknown): AppConfig['aiAccess'] | undefined {

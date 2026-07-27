@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { HIGHLIGHT_ACCENTS, HIGHLIGHT_STYLES } from '../../shared/appearance';
 
 // Boundary validation for the store IPC surface. The renderer is an untrusted
 // caller of the contract, so every payload is parsed here (a system boundary)
@@ -43,6 +44,12 @@ export const tagSchema = tag;
 // A filesystem path chosen by the user for the data folder (any non-empty string; existence /
 // writability are checked in appConfig, not here).
 export const workspacePathSchema = z.string().min(1).max(4096);
+
+// How the derived browse highlight is painted — a machine-local UI preference, never journal data.
+export const appearanceSchema = z.object({
+  highlightStyle: z.enum(HIGHLIGHT_STYLES),
+  highlightAccent: z.enum(HIGHLIGHT_ACCENTS),
+});
 
 // Vocabulary registry payloads. Group / value ids are the stable kebab keys.
 export const kebabSchema = kebab;

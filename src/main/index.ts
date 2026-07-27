@@ -24,6 +24,7 @@ import { queryStatsExamples, queryStatsScopeEntries, runStatsQuery } from './sto
 import { createSavedView, deleteSavedView, getSavedView, listSavedViews } from './store/savedViewStore';
 import {
   annotationsSchema,
+  appearanceSchema,
   canvasLayerNameSchema,
   canvasLayerOrderSchema,
   canvasJsonSchema,
@@ -53,6 +54,7 @@ import {
 import { IpcChannel, type PingResult } from '../shared/ipc';
 import type { WorkspaceState } from '../shared/domain';
 import type { AiAccessSettings } from '../shared/aiAccess';
+import { DEFAULT_APPEARANCE, type AppearanceSettings } from '../shared/appearance';
 import { AiAccessController } from './ai/accessController';
 import { formatInternalLink } from '../shared/internalLinks';
 
@@ -193,6 +195,16 @@ function registerIpc(): void {
   ipcMain.handle(IpcChannel.quitApp, async () => {
     await aiAccess.stop();
     app.quit();
+  });
+
+  // Appearance is machine-local UI preference, kept in the app-config pointer file — never in the
+  // journal database — so it is available with or without an open workspace.
+  ipcMain.handle(IpcChannel.getAppearance, (): AppearanceSettings => readConfig().appearance ?? DEFAULT_APPEARANCE);
+
+  ipcMain.handle(IpcChannel.saveAppearance, (_event, raw: unknown): AppearanceSettings => {
+    const appearance = appearanceSchema.parse(raw);
+    writeConfig({ ...readConfig(), appearance });
+    return appearance;
   });
 
   ipcMain.handle(IpcChannel.getAiAccessStatus, () => aiAccess.status());

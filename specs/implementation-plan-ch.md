@@ -561,10 +561,13 @@ Expect：
 - 点某张缩略图 → 中间画布渲染该 Entry 大图（复用现有画布；右侧仍是 Stamp 印章条）。
 - 读侧 API：`listGroups()`（注册表 ＋ 每值命中计数）、`queryEntriesByTag(tag)`（并集、去重 Entry 摘要）；「All reviews」复用 `listEntries()` 在 renderer 按年-月分组。**只读索引 / entry tags，绝不扫描 canvas JSON**。
 
-**F. 短暂高亮（render 期派生、不落库）**
+**F. 短暂高亮（render 期派生、不落库；观感可选）**
 
-- 经某个值桶点开复盘时，画布对**带该 `group:值` 的 annotation** 在其 bounds 上画一圈 **~1.5s 后淡出的光晕**；多个携带者一起亮。entry 级命中无高亮目标（只是打开）。
+- 经某个值桶点开复盘时，画布对**带该 `group:值` 的 annotation** 在其 bounds 上画一段 **1.3–1.7s 自行散去的光晕**；多个携带者一起亮。entry 级命中无高亮目标（只是打开）。
 - 高亮几何从「当前 tag ＋ annotation bounds」在 render 期算出；切换维度 / 重开复盘不残留；持久化数据里无高亮 / 浏览态字段。
+- 光晕只落在标注**外侧**：不铺一层色块盖住图表像素、不缩放 / 不平移视口、不持久淡化其余标注、不进缩略图与 AI 视觉证据。所有权重与羽化都在 **device space** 给定，故任意缩放下粗细一致。
+- **观感是本机 UI 偏好，不是复盘数据**：`Home → Settings → General → Appearance` 里从一组策展好的**效果**（脉冲光环 / 对焦框 / 流转描边 / 柔光晕）与**颜色**中各选一个，上方小画布在一张迷你复盘上**实时循环预览**。预览与画布调用**同一个纯绘制函数**，故所见即所得、二者不可能走样。
+- 该偏好存在本机 `config.json`（与数据文件夹指针同处），**绝不**进 SQLite、`canvas_json`、tag、查询或保存的视图，也不随日志文件夹同步；它只决定「怎么画」，从不决定「亮谁」。
 
 Scenario-based test：`scenario: a declared group and value are usable before any review uses them`
 
@@ -652,10 +655,13 @@ Expect：
 
 - **Slice 6（Entry Tags、词表注册表与 Browse）已落地。** 词表注册表成为一等公民：migration `004`（`user_version` → 4）建 `tag_groups` / `tag_values`；`store/vocabulary.ts` 做 group/value 声明 / 删除 / pin 与 `listGroups`（每值带 distinct-entry 计数）；`store/tagQuery.ts` 的 `entryIdsForTag` / `countEntriesForTag` 以 `entry_tags UNION annotation_tags` 求**并集去重**。`date` 不进注册表，仍是结构性系统 entry tag。
 - **写入 / 读取契约**：`entryStore.setEntryTags`（替换用户级 tag、**过滤并保留结构性 `date`**）、`entryStore.queryEntriesByTag`（并集去重的 `EntrySummary`）。新增 typed IPC `store:set-entry-tags` / `store:query-entries-by-tag` / `vocab:*`（list/define/delete group、define/delete value、set-pinned），全部 zod 边界校验、preload 白名单桥接，renderer 不开 SQLite。id 校验放宽为 unicode slug（`^[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)*$`），配合 renderer 的 `shell/slug.ts`——用户键入 `TRD` / `上升日`，存为 slug id + 原文 label。
-- **渲染层**：Ribbon `Tags` 页改为 **`Review` 页** + 选中标注才出现的 **`Annotation` 上下文页**（用户点击 annotation 时默认进入；绘制完成或 Stats 定位造成的自动选中不抢当前页），二者共用 `shell/QuickTag.tsx`：每个 pinned group 是**固定宽度块**（组间细线分隔、applied 浮到最前、长名省略号 + 悬停、放不下收成 **`+N` → 每组一个限高可滚带搜索的伸缩板**，浮层盖画布、点外即收；**只选不建**）；`Home` 的 **Settings** 开 `shell/SettingsDialog.tsx` 独立模态窗做词表增删 + pin + **拖排序**（`shell/SortableList.tsx` 手写指针拖拽、兄弟项平滑让位；group 与值都带 ☰ 拖柄；`sort` 落库 migration `005`；**新建值只在此**）；左栏 `shell/GroupBrowser.tsx` pivot 浏览（维度下拉 + 值桶 / 年-月手风琴 + 折叠 / 全部展开）；`canvasController.flashTagHighlight` 在 `after:render` 画 **~1.15s 柔和琥珀光晕**（device-space 分层 shadow-blur，短促 bloom 后向外溢出淡出；无硬描边、不覆盖对象内部；派生、`capturing` 挡缩略图、不落库 / 不入 history）；Slice 4 右键浮窗收敛为 **Links**（result 编辑迁至 `Annotation` 页）。
+- **渲染层**：Ribbon `Tags` 页改为 **`Review` 页** + 选中标注才出现的 **`Annotation` 上下文页**（用户点击 annotation 时默认进入；绘制完成或 Stats 定位造成的自动选中不抢当前页），二者共用 `shell/QuickTag.tsx`：每个 pinned group 是**固定宽度块**（组间细线分隔、applied 浮到最前、长名省略号 + 悬停、放不下收成 **`+N` → 每组一个限高可滚带搜索的伸缩板**，浮层盖画布、点外即收；**只选不建**）；`Home` 的 **Settings** 开 `shell/SettingsDialog.tsx` 独立模态窗做词表增删 + pin + **拖排序**（`shell/SortableList.tsx` 手写指针拖拽、兄弟项平滑让位；group 与值都带 ☰ 拖柄；`sort` 落库 migration `005`；**新建值只在此**）；左栏 `shell/GroupBrowser.tsx` pivot 浏览（维度下拉 + 值桶 / 年-月手风琴 + 折叠 / 全部展开）；`canvasController.flashTagHighlight` 在 `after:render` 把实时 bounds 换算成 device space 后交给纯绘制模块 `editor/highlight.ts`（无硬描边、不覆盖对象内部；派生、`capturing` 挡缩略图、不落库 / 不入 history）；Slice 4 右键浮窗收敛为 **Links**（result 编辑迁至 `Annotation` 页）。
 - **Ribbon 双行版式**：band 固定高（92px）、**跨所有页等高**（`tests/e2e/ribbon.spec.ts` 断言）；`Draw` 页刻意排成**双行簇**（Tools 4+3、Stroke / Fill&opacity / Text / Edit / Arrange 皆两行；组名作**底部小标题**），为将来扩容留量；`Review` / `Annotation` 的 QuickTag 直接渲染，chip **两行环绕**、组名同样落到**底部小标题**，长 chip 不半截裁切；`BrowserWindow` 设 `minWidth: 980`（band 内容 966px），保证缩窗时 `Draw` **永不横向溢出**。
 - **测试**：`tests/e2e/vocab-browse.spec.ts`（11 项：注册表声明 / 删除、entry tag 存查且 `date` 不被覆盖、并集去重 + 计数 + 零复制、`Review` 一键打 tag → 进桶、Settings 自然文本 → slug id + label、**排序落库并跨重启持久**、**溢出组收成搜索伸缩板并从全表打 tag**、`Annotation` 上下文页选中即现 + 打 tag、All reviews 年-月且 `date` 不入 Settings/pivot、折叠 / 全部展开、高亮派生不落库）；`annotation-popover` 与 `stamp-library` 改为经 Ribbon 快捷控件打 tag（浮窗只留 result / link）；`tests/e2e/ribbon.spec.ts` 断言 band 跨五页**等高不变量**。**47/47 e2e 全绿**。
 - **词表演化基线已并入本 slice**：migration `007` 给 group / value / result dimension / result value 注册表增加 `archived`；重命名只改 label、稳定 id 不变；删除改为软归档并可 Restore，使用引用与计数不动；有使用的项先二次确认；归档 tag 可永久清除注册行但绝不级联 `entry_tags` / `annotation_tags`，result dimension 因类型与 FK 契约不提供硬删。`listGroups` / `listResultVocabulary` 返回 distinct-entry 使用计数。未实现的合并 / 改 id 不再列为后续路线。
+- **高亮观感可选（Appearance）已并入本 slice。** 绘制从 controller 抽成纯函数模块 `renderer/src/editor/highlight.ts`：入参是 device-space bounds、归一化进度 `t` 与偏好，出参只有画布上的像素——不读写任何状态，故画布与设置预览由构造保证一致。四种效果各有自己的时长与包络（`pulse` 落环 + 一次心跳 + 外溢光云、`focus` 四角括号内收、`trace` 彗星绕行一周后整圈亮起、`halo` 纯羽化光带无描边），五种颜色（蔚蓝 / 琥珀 / 青碧 / 紫罗兰 / 玫瑰）。柔和光带用 `ctx.filter = blur(...)` 直接把描边糊掉（`shadowBlur` 会留下清晰源描边，做不到无边界）。
+- **偏好落在本机而非日志**：`shared/appearance.ts` 定义 `AppearanceSettings` 与合法值；main 经 `appearance:get` / `appearance:save`（zod 边界校验）读写 `config.json` 里的 `appearance` 字段，字段级回退保证陌生 / 旧值不阻塞启动；`App` 启动即取、改动即存并下发给 `CanvasController.setHighlightAppearance`。**无 SQLite migration、无 `canvas_json` 变更**。
+- **设置页**：`General Settings` 增加 `Appearance` 页（`shell/HighlightPreview.tsx` 在迷你复盘上循环播放同一绘制函数 + `重放` 按钮，效果与颜色各为一组 `radiogroup`）。测试 `tests/e2e/vocab-browse.spec.ts` 增第 12 项：预览随选择变化、偏好跨重启持久、且只存在本机 app config（切换日志文件夹不带走）。
 - 已验证命令：`npm run typecheck`、`npm run lint`、`npm run build`、`npm test`（Playwright + Electron，47 项）。
 
 ## 10. Slice 7：View 查询引擎（两维度筛选 + 保存的视图）

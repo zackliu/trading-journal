@@ -13,6 +13,10 @@ import {
   type TPointerEventInfo,
 } from 'fabric';
 import {
+  DEFAULT_APPEARANCE,
+  type AppearanceSettings,
+} from '../../../shared/appearance';
+import {
   BASE_CANVAS_LAYER_ID,
   type Annotation,
   type CanvasLayer,
@@ -48,6 +52,7 @@ import {
   snapTo45,
   tjMeta,
 } from './annotations';
+import { highlightDurationMs, paintHighlight } from './highlight';
 
 export type Tool = 'select' | 'rect' | 'line' | 'arrow' | 'hline' | 'mm' | 'text' | 'draw';
 export type DashStyle = 'solid' | 'dashed' | 'dotted';
@@ -140,7 +145,6 @@ const TITLE_H = 100; // scene px: a title band carved from the page top; the wor
 const TITLE_FONT = 36;
 const TITLE_PAD = 32; // left/right inset of the title text within the band
 const TITLE_INK = '#33302a';
-const FLASH_MS = 1150; // browse tag-highlight glow lifetime (blooms then fades); derived at render, never persisted
 
 function dashArray(dash: DashStyle, width: number): number[] | null {
   if (dash === 'dashed') return [width * 4, width * 3];
@@ -150,24 +154,6 @@ function dashArray(dash: DashStyle, width: number): number[] | null {
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, v));
-}
-
-/** Hermite ease between two edges, returning 0..1 (0 below edge0, 1 above edge1). */
-function smoothstep(edge0: number, edge1: number, x: number): number {
-  const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
-  return t * t * (3 - 2 * t);
-}
-
-/** Trace a rounded rectangle (no fill/stroke) — used to shape the highlight glow. */
-function roundRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
-  const rr = Math.max(0, Math.min(r, w / 2, h / 2));
-  ctx.beginPath();
-  ctx.moveTo(x + rr, y);
-  ctx.arcTo(x + w, y, x + w, y + h, rr);
-  ctx.arcTo(x + w, y + h, x, y + h, rr);
-  ctx.arcTo(x, y + h, x, y, rr);
-  ctx.arcTo(x, y, x + w, y, rr);
-  ctx.closePath();
 }
 
 /** Live state of a locked-palette drag-out: a translucent copy tracks the cursor; the source never moves. */
@@ -258,6 +244,8 @@ export class CanvasController {
   private flash: { bounds: Array<{ left: number; top: number; width: number; height: number }>; start: number } | null =
     null;
   private flashRAF = 0;
+  // How the halo is painted. A machine-local UI preference, never journal data.
+  private appearance: AppearanceSettings = DEFAULT_APPEARANCE;
   private capturing = false;
 
   constructor(el: HTMLCanvasElement) {
@@ -1925,6 +1913,11 @@ export class CanvasController {
     return this.canvas.getObjects().filter((o) => typeof tjMeta(o).tjId === 'string' && this.regionOf(o) !== 'strip');
   }
 
+  /** Choose how the halo is painted (machine-local preference; changes take effect on the next flash). */
+  setHighlightAppearance(appearance: AppearanceSettings): void {
+    this.appearance = appearance;
+  }
+
   /** Start the transient halo over these objects' live bounds (derived, never persisted). */
   private flashObjects(objs: FabricObject[]): void {
     const bounds = objs.map((o) => {
@@ -1934,9 +1927,10 @@ export class CanvasController {
     if (bounds.length === 0) return;
     this.flash = { bounds, start: performance.now() };
     cancelAnimationFrame(this.flashRAF);
+    const life = highlightDurationMs(this.appearance.highlightStyle);
     const tick = (): void => {
       if (!this.flash) return;
-      if (performance.now() - this.flash.start >= FLASH_MS) {
+      if (performance.now() - this.flash.start >= life) {
         this.flash = null;
         this.canvas.requestRenderAll();
         return;
@@ -1949,52 +1943,23 @@ export class CanvasController {
   }
 
   /**
-   * Paint the transient tag-highlight glow after Fabric draws the objects. It is a soft amber bloom
-   * that swells just past each tagged annotation's border and fades — no hard outline, no wash over
-   * the shape. Drawn in device space as thin strokes whose matching shadow blur does the glowing, so
-   * the feather reads in real pixels; purely derived from the active tag + live bounds, never an
-   * object, never persisted, and skipped while capturing the thumbnail.
+   * Paint the transient browse highlight after Fabric draws the objects. The bounds are read live from
+   * the tagged annotations and converted to device space, so the halo's weight and feather stay
+   * constant at any zoom. Purely derived from the active tag + live bounds: never an object, never
+   * persisted, and skipped while capturing the thumbnail.
    */
   private drawFlash(): void {
     if (!this.flash || this.capturing) return;
-    const t = (performance.now() - this.flash.start) / FLASH_MS;
-    if (t >= 1) return;
-    // A brief bloom: quick ease-in swell to full, then a gentle ease-out fade (never a linear wipe).
-    const alpha = t < 0.16 ? smoothstep(0, 0.16, t) : 1 - smoothstep(0.16, 1, t);
-    if (alpha <= 0.001) return;
-    const bloom = smoothstep(0, 1, t); // 0→1: the halo bleeds a little further out as it dissolves
-
-    const ctx = this.canvas.getContext();
+    const t = (performance.now() - this.flash.start) / highlightDurationMs(this.appearance.highlightStyle);
     const vt = this.canvas.viewportTransform;
     const zoom = vt[0];
-    const grow = 5 * bloom; // device px the glow overflows outward across its life
-    const pad = 3 + grow; // one offset for every layer so the cores coincide (a single line, not rings)
-    const rgb = '243, 172, 80';
-    // Stack three blurs at the SAME offset — tight, mid, wide — so their shadows blend into one smooth
-    // amber bloom (no concentric outlines) while the shared thin core keeps the highlight legible.
-    const rings = [
-      { blur: 10 + grow, a: 0.42 },
-      { blur: 18 + grow * 1.6, a: 0.28 },
-      { blur: 32 + grow * 2.4, a: 0.15 },
-    ];
-    ctx.save();
-    ctx.lineWidth = 2;
-    ctx.shadowOffsetX = 0;
-    ctx.shadowOffsetY = 0;
-    for (const r of this.flash.bounds) {
-      const x = r.left * zoom + vt[4];
-      const y = r.top * zoom + vt[5];
-      const w = r.width * zoom;
-      const h = r.height * zoom;
-      for (const g of rings) {
-        ctx.strokeStyle = `rgba(${rgb}, ${g.a * alpha})`;
-        ctx.shadowColor = `rgba(${rgb}, ${g.a * alpha})`;
-        ctx.shadowBlur = g.blur;
-        roundRectPath(ctx, x - pad, y - pad, w + pad * 2, h + pad * 2, 10);
-        ctx.stroke();
-      }
-    }
-    ctx.restore();
+    const rects = this.flash.bounds.map((r) => ({
+      x: r.left * zoom + vt[4],
+      y: r.top * zoom + vt[5],
+      w: r.width * zoom,
+      h: r.height * zoom,
+    }));
+    paintHighlight(this.canvas.getContext(), rects, t, this.appearance);
   }
 
   // ---- Clipboard: Ctrl+C / Ctrl+V duplicates a drawing on the page. ----

@@ -29,6 +29,7 @@ import type {
   WorkspaceState,
 } from './domain';
 import type { AiAccessSettings, AiAccessStatus } from './aiAccess';
+import type { AppearanceSettings } from './appearance';
 
 export interface PingResult {
   ok: boolean;
@@ -45,6 +46,8 @@ export interface IpcApi {
   setWorkspaceFolder(dir: string): Promise<WorkspaceState>;
   revealWorkspace(): Promise<void>;
   quitApp(): Promise<void>;
+  getAppearance(): Promise<AppearanceSettings>;
+  saveAppearance(appearance: AppearanceSettings): Promise<AppearanceSettings>;
   getAiAccessStatus(): Promise<AiAccessStatus>;
   startAiAccess(confirmFullRead: boolean): Promise<AiAccessStatus>;
   stopAiAccess(): Promise<AiAccessStatus>;
@@ -121,6 +124,8 @@ export const IpcChannel = {
   setWorkspaceFolder: 'workspace:set-folder',
   revealWorkspace: 'workspace:reveal',
   quitApp: 'workspace:quit',
+  getAppearance: 'appearance:get',
+  saveAppearance: 'appearance:save',
   getAiAccessStatus: 'ai-access:status',
   startAiAccess: 'ai-access:start',
   stopAiAccess: 'ai-access:stop',

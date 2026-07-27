@@ -449,3 +449,37 @@ test('opening a review from a value bucket keeps the highlight derived, never pe
 
   await app.close();
 });
+
+test('the highlight look is a machine-local preference: it previews live, persists, and stays out of the journal', async () => {
+  const dataDir = tempDataDir();
+  const userData = mkdtempSync(join(tmpdir(), 'tj-ud-'));
+  let launched = await launchApp(dataDir, userData);
+
+  await launched.page.getByTestId('ribbon-general').click();
+  await launched.page.getByTestId('settings-tab-appearance').click();
+
+  // The preview replays the same painter the canvas uses, so it always reflects the current choice.
+  const preview = launched.page.getByTestId('highlight-preview');
+  await expect(preview).toHaveAttribute('data-style', 'pulse');
+  await expect(preview).toHaveAttribute('data-accent', 'azure');
+
+  await launched.page.getByTestId('highlight-style-focus').click();
+  await launched.page.getByTestId('highlight-accent-teal').click();
+  await expect(preview).toHaveAttribute('data-style', 'focus');
+  await expect(preview).toHaveAttribute('data-accent', 'teal');
+  await expect
+    .poll(() => store.getAppearance(launched.page))
+    .toEqual({ highlightStyle: 'focus', highlightAccent: 'teal' });
+
+  await launched.app.close();
+
+  // Same machine-local app config → the choice comes back; the journal folder never carried it.
+  launched = await launchApp(dataDir, userData);
+  expect(await store.getAppearance(launched.page)).toEqual({ highlightStyle: 'focus', highlightAccent: 'teal' });
+  await launched.page.getByTestId('ribbon-general').click();
+  await launched.page.getByTestId('settings-tab-appearance').click();
+  await expect(launched.page.getByTestId('highlight-style-focus')).toHaveAttribute('aria-checked', 'true');
+  await expect(launched.page.getByTestId('highlight-preview')).toHaveAttribute('data-accent', 'teal');
+
+  await launched.app.close();
+});

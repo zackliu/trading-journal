@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
+import { DEFAULT_APPEARANCE, type AppearanceSettings } from '../../shared/appearance';
 import type {
   ArchivedResults,
   ArchivedVocab,
@@ -269,6 +270,7 @@ export function App(): JSX.Element {
   const [workspace, setWorkspace] = useState<WorkspaceState | null>(null);
   const [workspaceBusy, setWorkspaceBusy] = useState(false);
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
+  const [appearance, setAppearance] = useState<AppearanceSettings>(DEFAULT_APPEARANCE);
   const [filter, setFilter] = useState<ViewQuery>(EMPTY_QUERY);
   const [filterResult, setFilterResult] = useState<FilterResult | null>(null);
   const [queryRevision, setQueryRevision] = useState(0);
@@ -500,6 +502,17 @@ export function App(): JSX.Element {
       .getWorkspaceState()
       .then(setWorkspace)
       .catch(() => setWorkspace({ status: 'unset', dataDir: null, source: 'none' }));
+  }, []);
+
+  // How the browse highlight is painted: a machine-local preference, so it loads with or without a
+  // workspace and never lives in the journal.
+  useEffect(() => {
+    window.api.getAppearance().then(setAppearance).catch(() => setAppearance(DEFAULT_APPEARANCE));
+  }, []);
+
+  const changeAppearance = useCallback((next: AppearanceSettings): void => {
+    setAppearance(next);
+    void window.api.saveAppearance(next);
   }, []);
 
   useEffect(() => {
@@ -2172,6 +2185,7 @@ export function App(): JSX.Element {
               <CanvasEditor
                 key={`${selectedEntryId}:${editorRevision}`}
                 entryId={selectedEntryId}
+                appearance={appearance}
                 onReady={onReady}
                 onLoaded={onEditorLoaded}
                 onLoadError={onEditorLoadError}
@@ -2314,6 +2328,8 @@ export function App(): JSX.Element {
           dataDir={workspace.dataDir}
           busy={workspaceBusy}
           error={workspaceError}
+          appearance={appearance}
+          onChangeAppearance={changeAppearance}
           onChange={() => void chooseWorkspaceFolder()}
           onReveal={revealWorkspace}
           onClose={() => setShowGeneral(false)}
