@@ -5,12 +5,16 @@ import { Icon } from './icons';
 import { useOverlay } from './overlays';
 import { Thumbnails } from './Thumbnails';
 
-/** One accordion bucket in the pivot browse: a group value (with `tag`) or a year-month (no `tag`). */
+/** One accordion bucket in the pivot browse: a group value (with `tag`) or a year-month (no `tag`).
+ *  A cascading value's bucket nests its child values' buckets below its own gallery (`children`);
+ *  its own `entries` are already the aggregate (deduped union of every string descendant) computed
+ *  by the caller — this component only ever renders whatever it's given, agnostic to how. */
 export interface Bucket {
   key: string;
   label: string;
   entries: EntrySummary[];
   tag?: Tag;
+  children?: Bucket[];
 }
 
 /** One concrete thumbnail position in the current browse rail. */
@@ -46,10 +50,25 @@ interface Props {
   onClearFilter: () => void;
 }
 
+/** Every key in a bucket list, any depth — used so "Collapse/Expand all" affects nested buckets too. */
+function allBucketKeys(list: Bucket[]): string[] {
+  return list.flatMap((bucket) => [bucket.key, ...(bucket.children ? allBucketKeys(bucket.children) : [])]);
+}
+
+/** The root-to-target key path for a bucket, any depth — or null if `targetKey` isn't in the tree. */
+function bucketAncestorChain(list: Bucket[], targetKey: string): string[] | null {
+  for (const bucket of list) {
+    if (bucket.key === targetKey) return [bucket.key];
+    const nested = bucket.children ? bucketAncestorChain(bucket.children, targetKey) : null;
+    if (nested) return [bucket.key, ...nested];
+  }
+  return null;
+}
+
 /** Imperative handle so the wheel-nav (which lives over the editor) can reveal a review the rail is
  *  currently hiding inside a collapsed bucket. */
 export interface GroupBrowserHandle {
-  /** Expand the exact bucket containing the wheel target. No-op if it is already open. */
+  /** Expand every ancestor bucket containing the wheel target (any nesting depth). No-op if already open. */
   revealBucket: (bucketKey: string) => void;
 }
 
@@ -85,20 +104,23 @@ export const GroupBrowser = forwardRef<GroupBrowserHandle, Props>(function Group
     return () => window.removeEventListener('pointerdown', onPointerDown, true);
   }, [open]);
 
-  // Reveal a wheel target that sits in a collapsed bucket: expand that exact occurrence's bucket.
+  // Reveal a wheel target that sits in a collapsed bucket: expand every ancestor along its path (a
+  // nested value's bucket may be hidden because an ancestor folder bucket is collapsed, not just itself).
   useImperativeHandle(
     ref,
     () => ({
       revealBucket: (bucketKey: string): void => {
+        const chain = bucketAncestorChain(buckets, bucketKey);
+        if (!chain) return;
         setCollapsed((prev) => {
-          if (!prev.has(bucketKey)) return prev;
+          let changed = false;
           const next = new Set(prev);
-          next.delete(bucketKey);
-          return next;
+          for (const key of chain) if (next.delete(key)) changed = true;
+          return changed ? next : prev;
         });
       },
     }),
-    [],
+    [buckets],
   );
 
   // Keep the exact active occurrence in view after a wheel step or rail click (minimal scroll).
@@ -122,7 +144,7 @@ export const GroupBrowser = forwardRef<GroupBrowserHandle, Props>(function Group
     });
 
   const collapseAll = (): void => {
-    setCollapsed(new Set(buckets.map((b) => b.key)));
+    setCollapsed(new Set(allBucketKeys(buckets)));
     setMenu(null);
   };
   const expandAll = (): void => {
@@ -227,44 +249,19 @@ export const GroupBrowser = forwardRef<GroupBrowserHandle, Props>(function Group
         ) : buckets.length === 0 ? (
           <p className="thumbs__empty">No reviews yet.</p>
         ) : (
-          buckets.map((bucket) => {
-            const isCollapsed = collapsed.has(bucket.key);
-            return (
-              <section className="pbucket" key={bucket.key} data-testid={`bucket-${bucket.key}`}>
-                <button
-                  type="button"
-                  className={`pbucket__head${isCollapsed ? ' is-collapsed' : ''}`}
-                  data-testid={`bucket-head-${bucket.key}`}
-                  onClick={() => toggle(bucket.key)}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    setMenu({ x: e.clientX, y: e.clientY });
-                  }}
-                >
-                  <span className="pbucket__chev" aria-hidden="true" />
-                  <span className="pbucket__label">{bucket.label}</span>
-                  <span className="pbucket__count">{bucket.entries.length}</span>
-                </button>
-                {isCollapsed ? null : (
-                  <div className="pbucket__body">
-                    <Thumbnails
-                      entries={bucket.entries}
-                      selectedId={
-                        props.selectedOccurrence?.pivot === pivot &&
-                        props.selectedOccurrence.bucketKey === bucket.key
-                          ? props.selectedOccurrence.entryId
-                          : null
-                      }
-                      onOpen={(entryId) =>
-                        props.onOpen({ pivot, bucketKey: bucket.key, entryId, tag: bucket.tag })
-                      }
-                      onContextMenu={props.onContextMenu}
-                    />
-                  </div>
-                )}
-              </section>
-            );
-          })
+          buckets.map((bucket) => (
+            <BucketSection
+              key={bucket.key}
+              bucket={bucket}
+              collapsed={collapsed}
+              toggle={toggle}
+              pivot={pivot}
+              selectedOccurrence={props.selectedOccurrence}
+              onOpen={props.onOpen}
+              onContextMenu={props.onContextMenu}
+              setMenu={setMenu}
+            />
+          ))
         )}
       </div>
 
@@ -272,3 +269,77 @@ export const GroupBrowser = forwardRef<GroupBrowserHandle, Props>(function Group
     </div>
   );
 });
+
+/** One bucket's header + gallery, plus (if it has children) their buckets nested below \u2014 recursive,
+ *  so a root value bucket and every nested cascaded-value bucket share exactly one rendering path.
+ *  Collapsing a bucket hides everything nested inside it for free (structural containment). */
+function BucketSection({
+  bucket,
+  collapsed,
+  toggle,
+  pivot,
+  selectedOccurrence,
+  onOpen,
+  onContextMenu,
+  setMenu,
+}: {
+  bucket: Bucket;
+  collapsed: Set<string>;
+  toggle: (key: string) => void;
+  pivot: string;
+  selectedOccurrence: BrowseOccurrence | null;
+  onOpen: (occurrence: BrowseOccurrence) => void;
+  onContextMenu: (id: string, x: number, y: number) => void;
+  setMenu: (pos: { x: number; y: number } | null) => void;
+}): JSX.Element {
+  const isCollapsed = collapsed.has(bucket.key);
+  return (
+    <section className="pbucket" key={bucket.key} data-testid={`bucket-${bucket.key}`}>
+      <button
+        type="button"
+        className={`pbucket__head${isCollapsed ? ' is-collapsed' : ''}`}
+        data-testid={`bucket-head-${bucket.key}`}
+        onClick={() => toggle(bucket.key)}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          setMenu({ x: e.clientX, y: e.clientY });
+        }}
+      >
+        <span className="pbucket__chev" aria-hidden="true" />
+        <span className="pbucket__label">{bucket.label}</span>
+        <span className="pbucket__count">{bucket.entries.length}</span>
+      </button>
+      {isCollapsed ? null : (
+        <div className="pbucket__body">
+          <Thumbnails
+            entries={bucket.entries}
+            selectedId={
+              selectedOccurrence?.pivot === pivot && selectedOccurrence.bucketKey === bucket.key
+                ? selectedOccurrence.entryId
+                : null
+            }
+            onOpen={(entryId) => onOpen({ pivot, bucketKey: bucket.key, entryId, tag: bucket.tag })}
+            onContextMenu={onContextMenu}
+          />
+          {bucket.children && bucket.children.length > 0 ? (
+            <div className="pbucket__children">
+              {bucket.children.map((child) => (
+                <BucketSection
+                  key={child.key}
+                  bucket={child}
+                  collapsed={collapsed}
+                  toggle={toggle}
+                  pivot={pivot}
+                  selectedOccurrence={selectedOccurrence}
+                  onOpen={onOpen}
+                  onContextMenu={onContextMenu}
+                  setMenu={setMenu}
+                />
+              ))}
+            </div>
+          ) : null}
+        </div>
+      )}
+    </section>
+  );
+}

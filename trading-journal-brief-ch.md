@@ -78,6 +78,7 @@ TextLinkSpan = { start, end, target }    显示文字只来自所属文字对象
 | `date`（结构性 group） | Entry | 交易日，用于排序 |
 
 - **结构性区分（机制，非词表）**：tag 贴在 **Entry 级**还是 **annotation 级**。annotation 级 tag 决定"浏览该 tag 时高亮哪个元素"；entry 级 tag 只把整张图纳入。
+- **同一 group 内允许级联（仍是非正交的一条轴）**：一个 value 可以挂在同 group 内另一个 value 下面，最多 3 层（根→子→孙）。每个 value 是**分类夹**还是**字符串标签**，在创建它那一刻就选定、此后永不改变（和这个仓库里 result 维度的 type 创建后不可变同一规则）：分类夹只用来组织、永远不能被直接打标签，浏览/查询/统计时自动把它下面所有字符串标签的命中做并集聚合；字符串标签才可以被直接打标签、精确匹配。这不是又开一个正交 group，只是同一条分类轴上粗细不同的两个层级。
 - 标签命名统一为 `group:value`，value 用 kebab-case、稳定 id（见 tagging-conventions skill）。
 - 分类从"放进哪个盒子"变成"贴哪些 tag + 事后任意布尔组合查询"，例：`structure:<value> AND setup:<value>`。
 - **"该笔结果"不是 group/tag**：结果（如 R 倍数、回调深度）是 annotation 上的**可选 typed `result`**，只用于统计、不进浏览导航；详见 §5.1，不要把它做成 `outcome` group。

@@ -1169,6 +1169,24 @@ button {
   line-height: 1;
 }
 
+.qchip--folder {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+}
+
+.qchip--folder svg {
+  width: 12px;
+  height: 12px;
+}
+
+.qchip--folder:hover,
+.qchip--folder[aria-expanded='true'] {
+  border-color: var(--accent-line);
+  color: var(--accent-text);
+}
+
 .qtag__add {
   height: 24px;
   width: 104px;
@@ -1535,6 +1553,15 @@ button {
   padding: 6px 2px 8px 8px;
 }
 
+.pbucket__children {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 6px;
+  padding-left: 10px;
+  border-left: 1px dashed var(--line2);
+}
+
 /* ---- Modal (Settings window) ---- */
 .modal {
   position: fixed;
@@ -1888,6 +1915,57 @@ button {
   border-radius: 8px;
   background: var(--panel);
   font-size: 12.5px;
+}
+
+.svalue--folder {
+  background: var(--panel2);
+}
+
+.svalue__icon-space {
+  width: 14px;
+  flex: none;
+}
+
+.svalue-tree + .svalue-tree {
+  margin-top: 5px;
+}
+
+.svalue__children {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 5px 0 0 30px;
+  padding-left: 10px;
+  border-left: 1px dashed var(--line2);
+}
+
+.svalue__move {
+  height: 24px;
+  max-width: 130px;
+  padding: 0 4px;
+  border: 1px solid var(--line2);
+  border-radius: 6px;
+  background: var(--panel2);
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.sgroup__addrow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+  flex-wrap: wrap;
+}
+
+.sgroup__addrow .sgroup__add {
+  flex: 1 1 180px;
+  margin-top: 0;
+}
+
+.sgroup__kind {
+  height: 32px;
+  width: auto;
 }
 
 .svalue__name {
@@ -2298,6 +2376,10 @@ button {
   background: var(--accent-soft2);
   color: var(--accent-text);
   font-weight: 600;
+}
+
+.vchip--folder {
+  font-style: italic;
 }
 
 .vchip.is-unavailable {

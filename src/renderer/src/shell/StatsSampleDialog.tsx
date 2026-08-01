@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { StatsPopulation, StatsScope, TagGroupView, TagPredicate } from '../../../shared/domain';
+import { flattenTagValueTree, tagValuePath } from '../../../shared/tagValueTree';
 import { useOverlay } from './overlays';
 
 interface Props {
@@ -46,13 +47,14 @@ export function StatsSampleDialog(props: Props): JSX.Element {
   const renderPredicates = (level: Level): JSX.Element[] =>
     predicates(level).map((predicate) => {
       const group = props.groups.find((item) => item.id === predicate.group);
-      const activeValues = group?.values ?? [];
-      const activeValueIds = new Set(activeValues.map((value) => value.value));
+      // Folders are valid coarse scope predicates here too — flatten the whole tree (any depth).
+      const flat = group ? flattenTagValueTree(group.values) : [];
+      const activeValueIds = new Set(flat.map((value) => value.value));
       const unavailableValues = predicate.values
         .filter((value) => !activeValueIds.has(value))
         .map((value) => ({ value, label: value, unavailable: true }));
       const values = [
-        ...activeValues.map((value) => ({ ...value, unavailable: false })),
+        ...flat.map((value) => ({ ...value, label: tagValuePath(flat, value.value), unavailable: false })),
         ...unavailableValues,
       ];
       return (

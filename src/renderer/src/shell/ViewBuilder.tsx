@@ -7,6 +7,7 @@ import type {
   TagPredicate,
   ViewQuery,
 } from '../../../shared/domain';
+import { flattenTagValueTree, tagValuePath } from '../../../shared/tagValueTree';
 import { useOverlay } from './overlays';
 
 interface Props {
@@ -90,19 +91,22 @@ export function ViewBuilder(props: Props): JSX.Element {
   const renderTagPredicates = (key: Dim): JSX.Element[] =>
     query[key].map((p) => {
       const g = props.groups.find((x) => x.id === p.group);
+      // Folders are valid coarse scope predicates here (unlike the QuickTag picker, which only ever
+      // applies a leaf tag) — flatten the whole tree, folders included, breadcrumb-labeled when nested.
+      const flat = g ? flattenTagValueTree(g.values) : [];
       return (
         <div className="viewb__pred" key={p.group} data-testid={`pred-${key}-${p.group}`}>
           <span className="viewb__predname">{groupLabel(p.group)}</span>
           <div className="viewb__chips">
-            {(g?.values ?? []).map((v) => (
+            {flat.map((v) => (
               <button
                 type="button"
                 key={v.value}
-                className={`vchip${p.values.includes(v.value) ? ' is-on' : ''}`}
+                className={`vchip${p.values.includes(v.value) ? ' is-on' : ''}${v.kind === 'folder' ? ' vchip--folder' : ''}`}
                 data-testid={`vchip-${key}-${p.group}-${v.value}`}
                 onClick={() => toggleValue(key, p.group, v.value)}
               >
-                {v.label ?? v.value}
+                {tagValuePath(flat, v.value)}
               </button>
             ))}
           </div>

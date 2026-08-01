@@ -215,6 +215,12 @@ export const store = {
       values,
     }),
 
+  reparentValue: (page: Page, groupId: string, value: string, newParentValue: string | null): Promise<void> =>
+    page.evaluate(
+      (a) => (globalThis as unknown as WindowWithApi).api.reparentValue(a.groupId, a.value, a.newParentValue),
+      { groupId, value, newParentValue },
+    ),
+
   ingestImage: (page: Page, base64Png: string): Promise<Entry> =>
     page.evaluate((b64) => {
       const binary = atob(b64);

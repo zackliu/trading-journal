@@ -196,8 +196,8 @@ test('the wheel advances one visible thumbnail at a time when a review appears i
   const { app, page } = await launchApp(dataDir);
 
   await store.defineGroup(page, { id: 'setup', label: 'Setup', pinned: true });
-  await store.defineValue(page, { groupId: 'setup', value: 'alpha', label: 'Alpha' });
-  await store.defineValue(page, { groupId: 'setup', value: 'beta', label: 'Beta' });
+  await store.defineValue(page, { kind: 'string', groupId: 'setup', value: 'alpha', label: 'Alpha' });
+  await store.defineValue(page, { kind: 'string', groupId: 'setup', value: 'beta', label: 'Beta' });
   const a = await store.newEntry(page);
   const b = await store.newEntry(page);
   const c = await store.newEntry(page);
@@ -251,10 +251,10 @@ test('switching between groups with the same bucket key starts from the first oc
   const { app, page } = await launchApp(dataDir);
 
   await store.defineGroup(page, { id: 'setup', label: 'Setup', pinned: true });
-  await store.defineValue(page, { groupId: 'setup', value: 'shared', label: 'Shared' });
+  await store.defineValue(page, { kind: 'string', groupId: 'setup', value: 'shared', label: 'Shared' });
   await store.defineGroup(page, { id: 'context', label: 'Context', pinned: true });
-  await store.defineValue(page, { groupId: 'context', value: 'first', label: 'First' });
-  await store.defineValue(page, { groupId: 'context', value: 'shared', label: 'Shared' });
+  await store.defineValue(page, { kind: 'string', groupId: 'context', value: 'first', label: 'First' });
+  await store.defineValue(page, { kind: 'string', groupId: 'context', value: 'shared', label: 'Shared' });
   const entry = await store.newEntry(page);
   await store.setEntryTags(page, entry.id, [
     { group: 'setup', value: 'shared' },
@@ -284,7 +284,7 @@ test('removing an entry tag invalidates the old group rail before navigation can
   const { app, page } = await launchApp(dataDir);
 
   await store.defineGroup(page, { id: 'setup', label: 'Setup', pinned: true });
-  await store.defineValue(page, { groupId: 'setup', value: 'alpha', label: 'Alpha' });
+  await store.defineValue(page, { kind: 'string', groupId: 'setup', value: 'alpha', label: 'Alpha' });
   const a = await store.newEntry(page);
   const b = await store.newEntry(page);
   await store.setEntryTags(page, a.id, [{ group: 'setup', value: 'alpha' }]);

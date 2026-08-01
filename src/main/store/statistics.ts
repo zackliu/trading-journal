@@ -11,6 +11,7 @@ import type {
   TagPredicate,
 } from '../../shared/domain';
 import { summariesForIds } from './entryStore';
+import { resolveTagPredicateValues } from './tagQuery';
 import { runViewQuery } from './viewMatcher';
 import {
   buildStatsReport,
@@ -173,11 +174,16 @@ function annotationsMatchingTags(db: Db, predicates: TagPredicate[]): Annotation
   const clauses: string[] = [];
   const params: string[] = [];
   for (const predicate of predicates) {
-    const placeholders = predicate.values.map(() => '?').join(',');
+    const values = resolveTagPredicateValues(db, predicate.group, predicate.values);
+    if (values.length === 0) {
+      clauses.push('0');
+      continue;
+    }
+    const placeholders = values.map(() => '?').join(',');
     clauses.push(
       `EXISTS (SELECT 1 FROM annotation_tags tag WHERE tag.annotation_id = a.id AND tag."group" = ? AND tag.value IN (${placeholders}))`,
     );
-    params.push(predicate.group, ...predicate.values);
+    params.push(predicate.group, ...values);
   }
   return db
     .prepare(`SELECT a.id, a.entry_id FROM annotations a WHERE ${clauses.join(' AND ')} ORDER BY a.id`)

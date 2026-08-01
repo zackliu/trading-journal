@@ -14,11 +14,11 @@ const B = { x: 0, y: 0, width: 100, height: 100 };
 /** Two reviews: one is a bull-day H2 win (the target), one is a bear-day wedge loss (a foil). */
 async function seed(page: Page): Promise<void> {
   await store.defineGroup(page, { id: 'day-structure', label: 'Day Structure', pinned: true });
-  await store.defineValue(page, { groupId: 'day-structure', value: 'bull', label: 'Bull' });
-  await store.defineValue(page, { groupId: 'day-structure', value: 'bear', label: 'Bear' });
+  await store.defineValue(page, { kind: 'string', groupId: 'day-structure', value: 'bull', label: 'Bull' });
+  await store.defineValue(page, { kind: 'string', groupId: 'day-structure', value: 'bear', label: 'Bear' });
   await store.defineGroup(page, { id: 'setup', label: 'Setup', pinned: true });
-  await store.defineValue(page, { groupId: 'setup', value: 'h2', label: 'H2' });
-  await store.defineValue(page, { groupId: 'setup', value: 'wedge', label: 'Wedge' });
+  await store.defineValue(page, { kind: 'string', groupId: 'setup', value: 'h2', label: 'H2' });
+  await store.defineValue(page, { kind: 'string', groupId: 'setup', value: 'wedge', label: 'Wedge' });
   await store.defineDimension(page, { id: 'outcome', label: 'Outcome', type: 'string' });
   await store.createEntry(page, {
     canvasJson: CANVAS,

@@ -1889,14 +1889,16 @@ export class CanvasController {
   }
 
   /**
-   * Briefly halo the annotations carrying `tag` when a review is opened from a value bucket. Pure
-   * render transform: computed from the active tag + live bounds, drawn in `after:render`, never an
-   * object / never persisted. No viewport change, no dimming.
+   * Briefly halo the annotations carrying any of `tags` when a review is opened from a value bucket.
+   * Callers resolve a folder tag to its string descendants before calling this (a folder can never be
+   * an object's own tag) — this always does a plain OR-match against the objects' own stored tags.
+   * Pure render transform: computed from the active tag(s) + live bounds, drawn in `after:render`,
+   * never an object / never persisted. No viewport change, no dimming.
    */
-  flashTagHighlight(tag: Tag): void {
+  flashTagsHighlight(tags: Tag[]): void {
     this.flashObjects(
       this.taggableObjects().filter((o) =>
-        (tjMeta(o).tjTags ?? []).some((t) => t.group === tag.group && t.value === tag.value),
+        (tjMeta(o).tjTags ?? []).some((t) => tags.some((tag) => t.group === tag.group && t.value === tag.value)),
       ),
     );
   }

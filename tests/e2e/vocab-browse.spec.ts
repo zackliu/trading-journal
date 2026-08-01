@@ -43,8 +43,8 @@ test('a declared group and value are usable before any review uses them, and unu
   const { app, page } = await launchApp(tempDataDir());
 
   await store.defineGroup(page, { id: 'symbol', label: 'Symbol', pinned: true });
-  await store.defineValue(page, { groupId: 'symbol', value: 'nq' });
-  await store.defineValue(page, { groupId: 'symbol', value: 'es' });
+  await store.defineValue(page, { kind: 'string', groupId: 'symbol', value: 'nq' });
+  await store.defineValue(page, { kind: 'string', groupId: 'symbol', value: 'es' });
 
   let groups = await store.listGroups(page);
   const sym = groups.find((g) => g.id === 'symbol');
@@ -100,8 +100,8 @@ test('browsing a tag unions entry-level and annotation-level carriers, deduped, 
   const { app, page } = await launchApp(tempDataDir());
 
   await store.defineGroup(page, { id: 'symbol', label: 'Symbol', pinned: true });
-  await store.defineValue(page, { groupId: 'symbol', value: 'nq' });
-  await store.defineValue(page, { groupId: 'symbol', value: 'es' });
+  await store.defineValue(page, { kind: 'string', groupId: 'symbol', value: 'nq' });
+  await store.defineValue(page, { kind: 'string', groupId: 'symbol', value: 'es' });
 
   const a = await store.createEntry(page, {
     canvasJson: '{}',
@@ -153,7 +153,7 @@ test('browsing a tag unions entry-level and annotation-level carriers, deduped, 
 test('the Review tab quick-pick tags the whole review, which then appears under that group in browse', async () => {
   const { app, page } = await launchApp(tempDataDir());
   await store.defineGroup(page, { id: 'symbol', label: 'Symbol', pinned: true });
-  await store.defineValue(page, { groupId: 'symbol', value: 'nq' });
+  await store.defineValue(page, { kind: 'string', groupId: 'symbol', value: 'nq' });
   await reload(page);
 
   await page.getByTestId('ribbon-new').click();
@@ -215,9 +215,9 @@ test('a human-typed value in Settings auto-derives a stable id while showing the
 test('Settings order drives the vocabulary order, and reordering persists', async () => {
   const { app, page } = await launchApp(tempDataDir());
   await store.defineGroup(page, { id: 'symbol', label: 'Symbol', pinned: true });
-  await store.defineValue(page, { groupId: 'symbol', value: 'nq' });
-  await store.defineValue(page, { groupId: 'symbol', value: 'es' });
-  await store.defineValue(page, { groupId: 'symbol', value: 'ym' });
+  await store.defineValue(page, { kind: 'string', groupId: 'symbol', value: 'nq' });
+  await store.defineValue(page, { kind: 'string', groupId: 'symbol', value: 'es' });
+  await store.defineValue(page, { kind: 'string', groupId: 'symbol', value: 'ym' });
 
   // New values append in insertion order.
   const valuesOf = async (): Promise<string[] | undefined> =>
@@ -244,7 +244,7 @@ test('Settings order drives the vocabulary order, and reordering persists', asyn
 test('an overflowing group collapses into a searchable drawer that tags from the full list', async () => {
   const { app, page } = await launchApp(tempDataDir());
   await store.defineGroup(page, { id: 'setup', label: 'Setup', pinned: true });
-  for (let i = 0; i < 20; i += 1) await store.defineValue(page, { groupId: 'setup', value: `case-${i}` });
+  for (let i = 0; i < 20; i += 1) await store.defineValue(page, { kind: 'string', groupId: 'setup', value: `case-${i}` });
   await reload(page);
 
   await page.getByTestId('ribbon-new').click();
@@ -271,7 +271,7 @@ test('an overflowing group collapses into a searchable drawer that tags from the
 test('clicking an annotation activates the contextual Annotation tab and tags the annotation', async () => {
   const { app, page } = await launchApp(tempDataDir());
   await store.defineGroup(page, { id: 'setup', label: 'Setup', pinned: true });
-  await store.defineValue(page, { groupId: 'setup', value: 'h2' });
+  await store.defineValue(page, { kind: 'string', groupId: 'setup', value: 'h2' });
   await reload(page);
 
   await page.getByTestId('ribbon-new').click();
@@ -366,8 +366,8 @@ test('the left rail sorts reviews by date, newest first by default and toggleabl
 test('browse buckets collapse, and a right-click collapses or expands all', async () => {
   const { app, page } = await launchApp(tempDataDir());
   await store.defineGroup(page, { id: 'symbol', label: 'Symbol', pinned: true });
-  await store.defineValue(page, { groupId: 'symbol', value: 'nq' });
-  await store.defineValue(page, { groupId: 'symbol', value: 'es' });
+  await store.defineValue(page, { kind: 'string', groupId: 'symbol', value: 'nq' });
+  await store.defineValue(page, { kind: 'string', groupId: 'symbol', value: 'es' });
   await store.createEntry(page, {
     canvasJson: '{}',
     entryTags: [
@@ -432,7 +432,7 @@ test('opening a review from a value bucket keeps the highlight derived, never pe
     annotations: [{ id: 'r1', bounds: { x: 200, y: 400, width: 300, height: 160 }, tags: [{ group: 'setup', value: 'h2' }] }],
   });
   await store.defineGroup(page, { id: 'setup', label: 'Setup', pinned: true });
-  await store.defineValue(page, { groupId: 'setup', value: 'h2' });
+  await store.defineValue(page, { kind: 'string', groupId: 'setup', value: 'h2' });
   await reload(page);
 
   await page.getByTestId('pivot-selector').click();

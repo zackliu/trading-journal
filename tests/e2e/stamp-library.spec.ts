@@ -169,8 +169,8 @@ test('unlocking the palette lets a page drawing be moved in as a global stamp', 
   const { app, page } = await launchApp(dataDir);
   // Pre-declare the vocabulary (registry) so the Annotation quick-pick offers it; reload to load it.
   await store.defineGroup(page, { id: 'setup', label: 'setup', pinned: true });
-  await store.defineValue(page, { groupId: 'setup', value: 'alpha' });
-  await store.defineValue(page, { groupId: 'setup', value: 'beta' });
+  await store.defineValue(page, { kind: 'string', groupId: 'setup', value: 'alpha' });
+  await store.defineValue(page, { kind: 'string', groupId: 'setup', value: 'beta' });
   await page.reload();
   await page.waitForLoadState('domcontentloaded');
   const entry1 = await openReview(page);

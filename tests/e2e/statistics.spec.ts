@@ -36,11 +36,11 @@ async function seedStatistics(page: Parameters<typeof store.createEntry>[0]): Pr
   await store.defineResultValue(page, 'outcome', 'legacy', 'Legacy');
 
   await store.defineGroup(page, { id: 'context', label: 'Context', pinned: false });
-  await store.defineValue(page, { groupId: 'context', value: 'trend', label: 'Trend' });
-  await store.defineValue(page, { groupId: 'context', value: 'volatile', label: 'Volatile' });
+  await store.defineValue(page, { kind: 'string', groupId: 'context', value: 'trend', label: 'Trend' });
+  await store.defineValue(page, { kind: 'string', groupId: 'context', value: 'volatile', label: 'Volatile' });
   await store.defineGroup(page, { id: 'market', label: 'Market', pinned: false });
-  await store.defineValue(page, { groupId: 'market', value: 'bull', label: 'Bull' });
-  await store.defineValue(page, { groupId: 'market', value: 'range', label: 'Range' });
+  await store.defineValue(page, { kind: 'string', groupId: 'market', value: 'bull', label: 'Bull' });
+  await store.defineValue(page, { kind: 'string', groupId: 'market', value: 'range', label: 'Range' });
 
   await store.createEntry(page, {
     canvasJson: CANVAS,

@@ -12,6 +12,7 @@ import type {
 import { projectEntryAnnotations, readAnnotationResult, readAnnotationTags } from './annotationIndex';
 import { entryIdsForTag } from './tagQuery';
 import { projectEntryTextLinks } from './textLinks';
+import { assertTaggableValue } from './vocabulary';
 
 interface EntryRow {
   id: string;
@@ -214,6 +215,7 @@ function requireEntry(db: Db, id: string): Entry {
 function insertEntryTags(db: Db, entryId: string, tags: Tag[]): void {
   const insert = db.prepare('INSERT OR IGNORE INTO entry_tags (entry_id, "group", value) VALUES (?, ?, ?)');
   for (const tag of tags) {
+    assertTaggableValue(db, tag.group, tag.value);
     insert.run(entryId, tag.group, tag.value);
   }
 }

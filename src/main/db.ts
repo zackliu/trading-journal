@@ -51,6 +51,7 @@ const MIGRATIONS: Array<(db: Db) => void> = [
   migration008SchemaMeta,
   migration009TextLinks,
   migration010CanvasLayers,
+  migration011TagValueKind,
 ];
 
 /**
@@ -426,4 +427,17 @@ export function getJournalId(db: Db): string {
     | undefined;
   if (!row?.value) throw new Error('journal identity is missing');
   return row.value;
+}
+
+// Slice 11 cascading tag values: a value may optionally carry a `parent_value` (another value's id
+// in the SAME group, forming a tree at most 3 levels deep) and a `kind` fixed at creation ('string' =
+// an ordinary directly-appliable leaf, 'folder' = organizational only, never directly appliable, even
+// with zero children). Both columns are additive with safe defaults, so every existing value reads
+// back exactly as it does today: no parent, kind = 'string'. No foreign key on parent_value — the
+// business rules (same group, target must be a folder, depth/cycle) are validated in vocabulary.ts.
+function migration011TagValueKind(db: Db): void {
+  db.exec(`
+    ALTER TABLE tag_values ADD COLUMN parent_value TEXT;
+    ALTER TABLE tag_values ADD COLUMN kind TEXT NOT NULL DEFAULT 'string';
+  `);
 }

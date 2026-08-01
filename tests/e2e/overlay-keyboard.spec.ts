@@ -59,7 +59,7 @@ test('Escape cancels the confirmation without also closing the Settings dialog b
   const { app, page } = await launchApp(tempDataDir());
 
   await store.defineGroup(page, { id: 'setup', label: 'Setup', pinned: true });
-  await store.defineValue(page, { groupId: 'setup', value: 'trend' });
+  await store.defineValue(page, { kind: 'string', groupId: 'setup', value: 'trend' });
   const entry = await newReview(page);
   await store.setEntryTags(page, entry, [{ group: 'setup', value: 'trend' }]);
   await page.reload();

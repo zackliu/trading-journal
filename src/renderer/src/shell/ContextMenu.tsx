@@ -12,6 +12,9 @@ export interface MenuItem {
   testId?: string;
   onClick?: () => void;
   items?: MenuItem[];
+  /** Keep the whole menu open after this item is clicked (e.g. toggling one of several tag chips in
+   *  one session). Default false: clicking closes the menu, as every existing caller relies on. */
+  keepOpen?: boolean;
 }
 
 interface Props {
@@ -99,7 +102,7 @@ export function ContextMenu({ x, y, items, onClose }: Props): JSX.Element {
           onMouseEnter={nested ? undefined : () => setOpenSubmenu(null)}
           onClick={() => {
             item.onClick?.();
-            onClose();
+            if (!item.keepOpen) onClose();
           }}
         >
           {item.icon ? <Icon name={item.icon} /> : <span className="ctxmenu__icon-space" />}

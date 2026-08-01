@@ -349,18 +349,37 @@ export interface TagGroup {
   pinned: boolean;
 }
 
-/** A user-declared value within a group (the `value` half of a `group:value` tag). */
+/** A value's kind is fixed at creation and never changes — the same rule as `ResultDimension.type`.
+ *  'folder': organizational only, can never be tagged directly, even with zero children.
+ *  'string': an ordinary leaf, directly appliable, can never itself gain children. */
+export type TagValueKind = 'string' | 'folder';
+
+/** A user-declared value within a group (the `value` half of a `group:value` tag). May cascade
+ *  under another value in the SAME group via `parentValue` (see shared/tagValueTree.ts). */
 export interface TagValue {
   groupId: string;
   value: string;
   label?: string;
+  kind: TagValueKind;
+  /** Another value's `value` in the same group; the target must have kind === 'folder'.
+   *  Undefined = top-level. Changing an EXISTING value's parent goes through `reparentValue`. */
+  parentValue?: string;
 }
 
-/** A registry value plus its distinct-entry hit count (entry-level ∪ annotation-level). */
+/** A registry value plus its distinct-entry hit count (entry-level ∪ annotation-level). A string's
+ *  count is exact; a folder's is the deduped union of every string value anywhere in its subtree. */
 export interface TagValueView {
   value: string;
   label?: string;
+  kind: TagValueKind;
   count: number;
+  parentValue?: string;
+}
+
+/** Derived, not stored: a flat TagValueView nested into a tree, root-first (shared/tagValueTree.ts). */
+export interface TagValueNode extends TagValueView {
+  depth: number;
+  children: TagValueNode[];
 }
 
 /** A group with its declared values and counts — the read shape for browse + Settings. */
@@ -368,7 +387,10 @@ export interface TagGroupView {
   id: string;
   label: string;
   pinned: boolean;
-  values: TagValueView[];
+  /** Deduplicated distinct-entry count across every value in this group (any kind/depth) — for the
+   *  group-level delete confirmation; never a naive sum of each value's own `count`. */
+  entryCount: number;
+  values: TagValueNode[];
 }
 
 /** A compact entry row for the Daily list (no canvas JSON, no annotations). */

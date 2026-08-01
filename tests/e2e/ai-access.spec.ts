@@ -27,7 +27,7 @@ test('AI Access exposes the current journal through a secured read-only MCP sess
   const { app, page } = await launchApp(dataDir, userDataDir);
 
   await store.defineGroup(page, { id: 'setup', label: 'Setup', pinned: true });
-  await store.defineValue(page, { groupId: 'setup', value: 'breakout', label: 'Breakout' });
+  await store.defineValue(page, { kind: 'string', groupId: 'setup', value: 'breakout', label: 'Breakout' });
   await store.defineDimension(page, { id: 'outcome', label: 'Outcome', type: 'string' });
   const chart = await countedChartPng();
   const { hash } = await store.storeImage(page, chart.toString('base64'));

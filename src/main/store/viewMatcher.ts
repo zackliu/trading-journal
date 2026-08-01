@@ -1,9 +1,14 @@
 import type { Db } from '../db';
 import type { ResultPredicate, TagPredicate, ViewMatch, ViewQuery } from '../../shared/domain';
+import { resolveTagPredicateValues } from './tagQuery';
 
 /**
  * Pure Slice 7 matcher shared by the app and AI read boundary. It only reads the denormalized index;
  * no Entry writer or canvas parser is reachable from this module.
+ *
+ * Slice 11: a predicate's `values` may name a folder as well as a string. `entry_tags` /
+ * `annotation_tags` never contain a folder id, so every predicate is resolved through
+ * `resolveTagPredicateValues` (string -> itself, folder -> its string descendants) before matching.
  */
 export function runViewQuery(db: Db, query: ViewQuery): ViewMatch[] {
   const entrySet = query.entry.length > 0 ? entriesMatchingEntryDim(db, query.entry) : null;
@@ -27,11 +32,17 @@ export function runViewQuery(db: Db, query: ViewQuery): ViewMatch[] {
 function entriesMatchingEntryDim(db: Db, predicates: TagPredicate[]): Set<string> {
   let matches: Set<string> | null = null;
   for (const predicate of predicates) {
-    const placeholders = predicate.values.map(() => '?').join(',');
-    const rows = db
-      .prepare(`SELECT DISTINCT entry_id FROM entry_tags WHERE "group" = ? AND value IN (${placeholders})`)
-      .all(predicate.group, ...predicate.values) as Array<{ entry_id: string }>;
-    const current = new Set(rows.map((row) => row.entry_id));
+    const values = resolveTagPredicateValues(db, predicate.group, predicate.values);
+    let current: Set<string>;
+    if (values.length === 0) {
+      current = new Set<string>();
+    } else {
+      const placeholders = values.map(() => '?').join(',');
+      const rows = db
+        .prepare(`SELECT DISTINCT entry_id FROM entry_tags WHERE "group" = ? AND value IN (${placeholders})`)
+        .all(predicate.group, ...values) as Array<{ entry_id: string }>;
+      current = new Set(rows.map((row) => row.entry_id));
+    }
     matches = matches === null ? current : intersect(matches, current);
     if (matches.size === 0) break;
   }
@@ -47,11 +58,16 @@ function annotationsMatchingAnnotationDim(
   const params: Array<string | number> = [];
 
   for (const predicate of tagPredicates) {
-    const placeholders = predicate.values.map(() => '?').join(',');
+    const values = resolveTagPredicateValues(db, predicate.group, predicate.values);
+    if (values.length === 0) {
+      clauses.push('0');
+      continue;
+    }
+    const placeholders = values.map(() => '?').join(',');
     clauses.push(
       `EXISTS (SELECT 1 FROM annotation_tags t WHERE t.annotation_id = a.id AND t."group" = ? AND t.value IN (${placeholders}))`,
     );
-    params.push(predicate.group, ...predicate.values);
+    params.push(predicate.group, ...values);
   }
 
   for (const predicate of resultPredicates) {

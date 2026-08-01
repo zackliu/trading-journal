@@ -59,7 +59,14 @@ export const canvasLayerOrderSchema = z.array(idSchema).min(1);
 export const entryTagsSchema = z.array(tag);
 export const idListSchema = z.array(kebab);
 export const tagGroupSchema = z.object({ id: kebab, label: z.string().min(1), pinned: z.boolean() });
-export const tagValueSchema = z.object({ groupId: kebab, value: kebab, label: z.string().min(1).optional() });
+export const tagValueKindSchema = z.enum(['string', 'folder']);
+export const tagValueSchema = z.object({
+  groupId: kebab,
+  value: kebab,
+  label: z.string().min(1).optional(),
+  kind: tagValueKindSchema,
+  parentValue: kebab.optional(),
+});
 
 // Slice 7 view query: two dimensions (entry existence + annotation co-occurrence) + typed result predicates.
 const tagPredicate = z.object({ group: kebab, values: z.array(kebab).min(1) });

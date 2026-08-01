@@ -72,6 +72,8 @@ const api: IpcApi = {
   setGroupPinned: (id, pinned) => ipcRenderer.invoke(IpcChannel.setGroupPinned, id, pinned),
   reorderGroups: (ids) => ipcRenderer.invoke(IpcChannel.reorderGroups, ids),
   reorderValues: (groupId, values) => ipcRenderer.invoke(IpcChannel.reorderValues, groupId, values),
+  reparentValue: (groupId, value, newParentValue) =>
+    ipcRenderer.invoke(IpcChannel.reparentValue, groupId, value, newParentValue),
   getStampLibrary: () => ipcRenderer.invoke(IpcChannel.getStampLibrary),
   saveStampLibrary: (canvasJson) => ipcRenderer.invoke(IpcChannel.saveStampLibrary, canvasJson),
   runView: (query) => ipcRenderer.invoke(IpcChannel.runView, query),

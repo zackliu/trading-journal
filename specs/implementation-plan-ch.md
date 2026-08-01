@@ -1567,3 +1567,174 @@ interface TextLinkSpan {
 - migration 009 在自动 backup 后精准清理三处 legacy payload，新增持久 `journal_id` 与无 target FK 的 `text_links` 反查投影；真实 v8 backup 的临时副本已成功迁到 v9，61 Entries / 705 annotations 及 tags、results、views、stamp 等 11 张领域表行数前后一致。Entry canvas、annotation index 与 text-link projection 同事务保存，旧 `annotations.links` 仅保留为 migration 001 的历史物理列，运行时不再读写。
 - AI Entry context 与 linked context 已切到 `text_links`，支持 typed Entry / annotation 节点、incoming + outgoing 遍历、方向保留与 display text；旧 object-link tool semantics / built-in prompt 已退役，用户改过的旧 prompt 仅作为 disabled custom text 保留。
 - 聚焦验证已通过：internal URI / legacy audit / span edit matrix / canvas projection unit tests，schema v7 → v9 golden migration，title hyperlink create → linked delete → Undo → Remove → Undo → Open，以及 secured MCP text-link graph。最终全库 gate 见本 Slice 合入时的验证记录。
+
+## 14. Slice 11：级联 Tag 值 —— 分类夹（folder）与叶子值（string tag），最多 3 层
+
+目标：同一个 group 的 value 列表从「扁平集合」升级成「最多 3 层的树」，但树上**只有叶子值真正可以打在 entry/annotation 上**。一个 value 是 **folder** 还是 **string tag**，在**创建它的那一刻就显式选定，此后永不改变**（与这个仓库里 `result_dimensions.type` 创建后不可变的既有约定同一模式）：folder 只能组织子值，永远不能被直接打标签，哪怕它现在一个子值都还没有；string tag 永远是叶子，可以被直接打标签，永远不能挂子值。两种类型不会因为子值增减、relabel 或 reparent 而互相转换。分类永远落在具体的 string tag 上；folder 只负责组织，以及在浏览 / 统计里把它下面所有 string 后代的命中做并集聚合——细粒度数据始终完整存在，folder 层面看到的是**算出来**的。
+
+### 用户动作流程与直觉逻辑
+
+用户在 Home 的「Group & tags」窗口给 `setup` 组新增一个值，输入名字「Reversal」的同时，在旁边一个小的类型选择里把默认的 `String tag` 切成 `Folder`——他一开始就知道这会是一类"反转"的总类，不是一个具体可打的标签。提交后 `rev` 就是个 folder：Annotation 页给某个入场框打 `setup` 的 tag 时，`rev` 只显示为一个能展开的 `▸`，从头到尾都不会有"点它直接打标签"的效果。他回到 Settings，在 `rev` 这一行点开「+ 子值」，敲入 `bearleg1`、`bearleg2`——这次类型选择默认就是 `String tag`（多数值本来就是普通标签），他不用管，直接回车两次。这两个新值是叶子，能被直接打标签；点进 `rev` 的子菜单选中 `bearleg2`——这才是落进 `entry_tags`/`annotation_tags` 的那个具体值。等他去左栏按 `setup` 浏览、或去 Stats 里想知道"所有反转类整体表现如何"，`rev` 会自动把 `bearleg1` + `bearleg2` 的命中做并集汇总展示——这正是"看整体"该有的样子，而"看哪条腿"时，细粒度数据原封不动都在。如果他后来后悔把某个值建成了 string、想让它也能挂子值，答案很干脆：改不了，只能新建一个不同名字的 folder，再把已有的引用手动搬过去——这和这个仓库里改不了 result 维度类型时的做法完全一样，不是本 slice 独有的特例。
+
+### 契约
+
+```ts
+// shared/domain.ts
+export type TagValueKind = 'string' | 'folder';
+
+export interface TagValue {
+  groupId: string;
+  value: string;
+  label?: string;
+  /** Fixed at creation, like `ResultDimension.type` — never changes via relabel or reparent.
+   *  'folder': organizational only, can never be tagged directly, even with zero children.
+   *  'string': an ordinary leaf, directly appliable, can never itself gain children. */
+  kind: TagValueKind;
+  /** Another value's `value` in the SAME group; the target must have kind === 'folder'.
+   *  Undefined = top-level. Changing an EXISTING value's parent goes through `reparentValue`. */
+  parentValue?: string;
+}
+
+export interface TagValueView {
+  value: string;
+  label?: string;
+  kind: TagValueKind;
+  /** A string's exact distinct-entry count. A folder's DEDUPED union count across every
+   *  string descendant anywhere in its subtree (0 if it currently has none) — never a naive
+   *  sum of children's counts. */
+  count: number;
+  parentValue?: string;
+}
+
+export const MAX_TAG_VALUE_DEPTH = 3;
+
+/** Derived, not stored: a flat TagValueView list nested into a tree, root-first. */
+export interface TagValueNode extends TagValueView {
+  depth: number; // 1..MAX_TAG_VALUE_DEPTH
+  children: TagValueNode[];
+}
+
+export interface TagGroupView {
+  id: string;
+  label: string;
+  pinned: boolean;
+  values: TagValueNode[]; // root nodes at the top, at most 2 more levels nested
+}
+```
+
+- 新增纯函数模块 `shared/tagValueTree.ts`（无 Electron / SQLite 依赖，Vitest 可测）：`buildTagValueTree`（扁平 → 树，root 与每个 folder 的子值各自一组，供 renderer 递归渲染）、`flattenTagValueTree`（树 → 扁平，**保留每个条目的 `kind`，folder 与 string 都在内**——供还没接树形 UI 的调用方使用，见下文查询/统计段落）、`tagValuePath`（面包屑，如 `Rev › Bear Leg 2`）、`leafDescendants(node)`（**只是 renderer 侧、树已经整棵加载好之后的展示辅助，不是计数或查询的权威来源**：`kind==='string'` 的节点返回只含自己的单元素数组；`kind==='folder'` 的节点返回它子树内全部 `string` 后代的 value 列表，当前没有任何后代时返回空数组）、`depthOf` / `subtreeHeight` / `isDescendant`（写入前校验深度与环）。main 侧查询权威地走下文单独的 SQL 递归 CTE，两者服务不同边界、互不依赖，不应该出现结果不一致。
+- SQLite migration 011（append-only，当前到 v10）：`ALTER TABLE tag_values ADD COLUMN parent_value TEXT; ALTER TABLE tag_values ADD COLUMN kind TEXT NOT NULL DEFAULT 'string';`——都可空/有默认，等价今天的每一行（既有 value 一律是 `string`，与今天的直接打标签行为完全一致）；不加外键（业务规则本来就要在 `vocabulary.ts` 里做校验，DB 层约束帮不上忙）。golden-DB 回归测试保持绿。
+- **`kind` 创建后不可变（与 `result_dimensions.type` 同一模式）**：`vocabulary.ts` 的 `defineValue` upsert 是 `ON CONFLICT(group_id, value) DO UPDATE SET label = excluded.label, archived = 0`——**绝不**在冲突分支写 `kind` 或 `parent_value`；relabel 一个既有 value 时，调用方按现有约定把它自己当前的 `kind` 原样传回（和 `TagGroup.pinned` 今天的 relabel 方式一样），upsert 本来就会忽略它，纯粹是接口一致。改挂父级永远只走 `reparentValue`，绝不通过重新 `defineValue` 来间接改 `parent_value`。
+- **`parentValue` 的目标必须 `kind === 'folder'` 且当前未被归档**（不管是创建新 value 时指定初始 `parentValue`，还是 `reparentValue` 把一个既有 value 挂过去）；目标是 `string`，或目标是已归档的 folder，都直接拒绝——`string` 天生不可能收留子值，归档的 folder 本来就该从所有候选列表里隐身。
+- **`parentValue` 目标必须与被创建/被移动的 value 同属一个 group、且不能是它自身**；这也隐含一个顺序要求——子值的 `parentValue` 指向的 folder 必须已经存在，建 folder 永远先于建它的子值，不能在同一次调用里顺带建出一个还不存在的父级。深度（parent 的深度 + 1）必须 ≤ `MAX_TAG_VALUE_DEPTH`；**`kind==='folder'` 的 value，深度永远不能超过 `MAX_TAG_VALUE_DEPTH - 1`（即最深到第 2 级）——这是一条通用规则，创建与 `reparentValue` 都受它管，不是只在创建时特判**：第 3 级不可能再有子值，一个第 3 级的 folder 会是个永远拿不到子值、又永远不能被打标签的死节点，不管它是刚创建还是后来被挪过去的（一个当前 0 子值的 folder 若只看"子树高度"会显得无害，必须单独按这条规则拦）。
+- `reparentValue` 额外校验目标不是被移动节点自身的后代（防环，且"自身"本身也直接拒绝，不依赖"是否算自己的后代"这种边界定义）；被移动的若是带子树的 folder，要把子树里**每一个后代节点自己的 kind**按新深度重新核验（folder 后代仍不能超过第 2 级，string 后代仍不能超过第 3 级），不能只用一个笼统的"子树高度"数字去粗略判断。
+- **归档 / 硬删父值不级联，且不改变 `kind`**：树是**读时**从扁平 `parent_value` 指针派生的。父值被归档或彻底删除后，指向它的子值下次读取时自动被当作顶层渲染；父值恢复后子值自动挂回去。**一个 folder 的子值全部被归档或彻底删除后，它自身的 `kind` 丝毫不变**——仍然是 folder，仍然不能被直接打标签，只是聚合出来的计数/画廊变成空；不会"退化"成 string。删除确认框在有子值时追加提示"其下 N 个子值将变为顶层显示"。
+- `reparentValue(db, groupId, value, newParentValue: string | null): void`（新 IPC `vocab:reparent-value`），与 `defineValue` 分开，理由同上——避免"没传 `parentValue`＝不变 vs 显式清空"的歧义，也避免 relabel 路径意外改到 `parent_value`。
+- **同组跨分支同名 slug 的守卫放在 Settings 的"新增"入口**：新输入 slug 化后若已存在于该 group 的**任意其它节点**，阻止提交并提示已存在节点的完整路径，而不是静默把那个既有节点改名 / 挪父级。
+- **只影响 group/tag 词表，不影响 result**：`result_dimensions` / `result_dimension_values` 保持扁平，不做级联，也没有 folder/string 的区分——outcome 从来不是 tag，这次也不例外。
+
+**查询 / 统计 / 浏览语义：string 精确匹配，folder 做并集聚合。** `entry_tags`/`annotation_tags` 里永远只会出现 `kind==='string'` 的 value id——folder 从未、也不可能被直接打上。任何读路径要匹配一个 value 时，先经统一的解析步骤把它变成「一组 string value id」：`string` 解析成只含它自己的单元素集合，`folder` 解析成它子树内全部 `string` 后代的集合（任意深度，一条 SQL 递归 CTE 完成，两种 `kind` 走同一条查询、不用分支；一个当前 0 个后代的 folder 解析成空集合），再对这组 id 做 `IN (...)` 匹配、`COUNT(DISTINCT entry_id)` 去重计数。**这意味着 `tagQuery.ts` / `viewMatcher.ts` / `statistics.ts` 需要接入这一步解析**——但改动是一次集中的、单一的"值→string 集合"解析，被所有读路径复用。`GroupBrowser` 左栏的 folder 桶展开后展示的就是这个真实并集聚合（见下）。**`ViewBuilder` 的谓词选择器拿的是 `flattenTagValueTree` 的完整结果（folder 与 string 都在，各自带 `kind`），因为 folder 本来就该能被选来当粗筛谓词**；`StatsPanel` 的 compareBy/cohort 断面则在这份摊平结果之上**再过滤成只剩 `kind==='string'`**（保留最细粒度，不把 folder 混进断面造成重复计入的观感）——这是同一份摊平列表的两种不同消费方式，不是两份不同数据。
+
+**Review / Annotation 的 `QuickTag` 挑选器**（Review 与 Annotation 两页共用同一个组件，一次性升级两处）：
+
+- **两种行为，互不重叠、没有歧义、且不随子值多少变化**：`string` 的行＝点它就切换这个 tag（今天的 chip/drawer 行为不变）；`folder` 的行**只能展开**，本身完全不可点选打标签——即使它当前一个子值都没有，也绝不提供"打标签"这个动作。整行只有一个动作（贴着这一行弹出子值的级联子菜单），和既有 `shell/ContextMenu.tsx` 的 branch 完全一样，**不需要**给 `MenuItem` 额外加一个"标签区独立于展开箭头的 onClick"。`string` 的子菜单项仍需要一个 `keepOpenOnClick`／`closeOnSelect` 开关（默认沿用现状——选中即收起右键菜单，tag 挑选器给 `string` 项传"选中后不收起"，因为一次可以连续选多个）。
+- folder chip 在紧凑 chip 行里渲染成**不可勾选的"展开器"**（`▸` + label，没有勾选态，永远不会因为"被应用"浮到最前——它根本不可能被应用）；`string` chip 保持今天的勾选/浮前行为不变。
+- 已应用的 `string`（哪怕在第 3 级）会浮到最外层 chip 行，显示为一个带 `tagValuePath` 面包屑的独立 chip（如 `Rev › Bear Leg 2`）。
+- `qdrawer` 溢出面板 / 搜索**只列出 `string`**（folder 从不是一个可选结果）：默认按树形展示（folder 行只展开、`string` 行可选中）；一旦输入搜索文字，结果拍平成 `string` 列表，匹配依据是它自己的 label **或任意祖先 folder 的 label**，命中项显示完整面包屑。
+
+**Home「Group & tags」（`SettingsDialog`）**：
+
+- 组底部原有的「+ value」输入框旁新增一个类型选择（默认 `String tag`，可切到 `Folder`——和 `ResultSettingsDialog` 现有的维度类型下拉同一模式）；「+ 子值」输入框同样带这个选择。提交后 `kind` 定死，这一行今后只能改 label，改不了类型。**会落在第 3 级的新值，类型选择只提供 `String tag`**（不出现 `Folder` 选项）。
+- **只有 `kind==='folder'` 的 value 行才有「+ 子值」尾缀按钮**——`string` 行没有，它天生不可能挂子值。
+- `kind==='folder'` 的 value 行永远显示分类夹样式（换一个夹子图标，弱化勾选态暗示），哪怕它现在还没有任何子值；`kind==='string'` 的行永远是普通叶子样式。这个视觉区分由 `kind` 决定，不随子值增减变化。
+- 同级拖拽排序：每一层兄弟节点各自是独立的 `SortableList`，递归复用现成机制。
+- 改挂父级用「移动到…」，弹出的级联选择器**只列出未归档、`kind==='folder'` 的 value 作为可选目标**（`string` 天生不可能收留子值，归档的 folder 也不出现在候选里），并提供"移到顶层"选项。
+- **删除确认按 `kind` 走不同判据**：`string` 沿用今天的"直接用量 > 0 才弹确认"；`folder` 改成"当前有子值（不看聚合计数）才弹确认"，文案是"其下 N 个子值将变为顶层显示"——一个 0 聚合但仍有子值的 folder 不能因为聚合数是 0 就被静默删除。删除整个 group 前的用量提示也改成一次专门的、按 group 去重的用量查询，不再是把 `group.values` 每项的 `count` 直接加总（folder 的聚合数会和它子值自己的精确数重复计入）。
+
+**左栏 Browse（`GroupBrowser`）的嵌套分桶**：
+
+- 选中某个 group 做 pivot 时，桶列表**像文件夹一样嵌套**。`string` 桶和今天完全一样：展开只显示它自己精确命中的画廊。**folder 桶展开后显示它整棵子树的聚合画廊**（子树内任意深度 `string` 命中的并集，去重），**表头计数＝这个聚合画廊的去重条数**；聚合画廊下面再缩进嵌套每个子值自己的桶。一个 folder 当前 0 个子值时，聚合画廊与表头计数天然是空/0，不是"没有画廊可看"的特例，只是并集恰好是空集。折叠 folder 桶会连同其下全部嵌套内容一起收起；「Collapse all / Expand all」对任意深度生效。
+- 当一个 group 里所有 value 都是 `string`（今天的每一个既有 group）时，folder 分支永远不会出现，渲染结果与升级前逐字节一致——不需要视图切换开关。
+- **技术落点**：`App.tsx` 当前的 bucket-building effect 按 `group.values.map(...)` 逐个 value 查询、拼一层平的 `Bucket[]`；升级后改成对 `TagValueNode` 树的递归 walk——`string` 节点按今天的方式查询自己，`folder` 节点改用"值→string 集合"解析出的 id 列表去重查询（可能是空列表）。`Bucket` 增加可选 `children?: Bucket[]`（镜像 `TagValueNode`）。`revealBucket`（滚轮导航定位一个折叠中的桶）要能展开**整条祖先链**，不能只清掉目标桶自己的 key。
+
+### 明确不做
+
+- 不允许 `folder` 类型的 value 被直接打在 entry/annotation 上；`entry_tags`/`annotation_tags` 里永远不会出现一个 `kind==='folder'` 的 value id。
+- 不允许中途改变一个已建 value 的 `kind`：relabel（改 label）与 reparent（改 parent）都绝不触碰 `kind`。也不做"子值清空后自动退化回 string"这种反向派生——`kind` 是创建时的显式选择，不随子值增减变化。
+- 不提供把一个已建 `string` 转成 `folder`（或反过来）的操作入口；想要的话只能新建一个不同 id 的正确类型 value，再手动把引用改过去——这和 `result_dimensions.type` 创建后不可变的既有约定完全一致，不是本 slice 独有的特例。
+- 不允许在第 3 级（深度上限）新建 `folder` 类型的 value——会拿不到子值、也不能被打标签，是个死节点。
+- 不引入除"`string`＝可直接打标签"、"`folder`＝只能展开、聚合"之外的第三种节点行为。
+- 不做树内跨层拖拽重挂；改挂父级只走显式「移动到…」。
+- 不改 `result` 系列词表（保持扁平，没有 folder/string 区分）；`StatsPanel` compareBy 的 cohort 断面永远从摊平列表里过滤掉 folder，不提供"混入 folder 断面"的开关。
+- 不用"聚合计数是否 > 0"去判断一个 folder 该不该弹删除确认——弹不弹永远看它当前**有没有子值**（结构性），和 string 用"直接用量是否 > 0"是两条不同判据，不能共用同一个数字；删除整个 group 前的用量提示也不做"把每个 value 的 count 加总"这种近似，folder 的聚合数直接相加会把同一批 entry 重复计入。
+- 不做跨 group 挂载；`parentValue` 只能指向同一 group 内 `kind==='folder'` 的另一个 value。
+
+### Scenario-based tests
+
+`scenario: a value's kind is declared at creation and cascades under a folder, up to 3 levels`
+
+- 新建根值 `rev` 时把类型选成 `Folder`；在 `rev` 下新增子值 `bearleg2`（默认 `String tag`，直接可用），再把 `bearleg2` 的类型改选成 `Folder` 建（或者一开始就选 `Folder`）后在其下新增 `failed-retest`（`String tag`，落在第 3 级）。
+- 尝试在 `failed-retest` 这一级新建任何子值都不提供，同时"新建一个第 3 级的 value"时类型选择里根本不出现 `Folder` 选项。
+- 已有的、从未设置过 `parentValue` 的 value 读回后 `kind` 仍是 `string`，行为与今天完全一致。
+
+`scenario: a folder value aggregates its string descendants; a string matches only itself`
+
+- `rev`（folder）下有 `bearleg1`、`bearleg2` 两个 string 子值；给一个 annotation 打 `setup:bearleg1`、给另一个打 `setup:bearleg2`。
+- 按 `setup:bearleg1` 精确查到第一个，按 `setup:bearleg2` 精确查到第二个；按 `setup:rev` 浏览/查询/统计得到两者的去重并集；一个 annotation 同时打了 `bearleg1` 与 `bearleg2` 时按 `rev` 只计一次。
+- 任何尝试直接把 `setup:rev` 打在 entry/annotation 上的写路径都被拒绝，挑选器里也不提供这个动作。
+
+`scenario: a value's kind is fixed at creation and never changes`
+
+- 创建一个 `kind: 'string'` 的 value 后，尝试给它新增子值（「+ 子值」按钮本就不出现），或把另一个 value 通过「移动到…」挂到它下面（它本就不出现在候选列表里）——两条路径都拿不到"变成 folder"的入口。
+- 对一个既有 value 重新 `defineValue`（仅改 label，或即使调用方附带了不同的 `kind`），其 `kind` 与 `parentValue` 均保持原样不变，只有 `label` 生效——与 `result_dimensions.type` 创建后不可变的既有回归测试同一断言方式。
+- 想要"把 string 变成 folder"时，唯一途径是新建一个不同 id、`kind: 'folder'` 的 value，再手动把旧引用迁移过去；旧 value 本身不受影响。
+
+`scenario: reparenting revalidates target kind, depth, and rejects cycles`
+
+- 把一个 value 挂到一个 `kind==='string'` 的目标下面被拒绝；挂到一个已归档的 folder 下面被拒绝；把一个 value 挂到它自己头上（自环）被拒绝。
+- 把一个自身带子值的 folder 移动到另一个已经在第 2 级的 folder 下面，因为会把它的孩子顶到第 4 级而被拒绝；把一个 value 移动到它自己的后代下面（成环）被拒绝。
+- 把一个当前 0 个子值的 folder 移动到第 3 级被拒绝——即使它的"子树高度"看起来是 0，folder 本身的深度上限是第 2 级，不因为暂时没有子值而放行。
+- 把一个带两层子树（folder → folder → string）的 folder 整体移动一层更深，导致其中某个 folder 后代会落到第 3 级时被拒绝，即使最深的 string 后代仍在第 3 级以内——校验按子树里每个节点自己的 `kind` 分别核验，不是只看一个笼统的最大深度。
+- 合法的"移到顶层"与"移到另一个未超限的 folder 下"成功且立即反映在树里。
+
+`scenario: a folder's delete confirmation is triggered by having children, not by its aggregate count`
+
+- 一个 folder 下有 2 个 string 子值，但两个子值当前都还 0 用量（聚合计数为 0）；删除这个 folder 仍然弹出"其下 2 个子值将变为顶层显示"的确认，不因为聚合数是 0 就静默删除。
+- 一个没有任何子值的 folder（或普通 string）在 0 用量时删除不弹确认，与今天行为一致。
+- 删除整个 group 前的用量提示来自一次按 group 去重的用量查询，而不是把 `group.values` 每一项的 `count` 相加；一个 group 里 folder 的聚合数与它子值自己的精确数不会被重复计入同一个总数。
+
+`scenario: archiving or purging every child leaves a folder empty, not a leaf`
+
+- 归档一个带 2 个子值的 folder 后，子值在树里立即渲染为顶层节点，且各自计数与打 tag 能力不受影响；恢复父值后子值自动挂回原位。彻底删除（purge）一个已归档的父值后同样只让子值优雅退化为顶层，不阻塞、不报错。
+- 把一个 folder 剩下的最后一个子值也归档/彻底删除后，该 folder 的聚合计数与画廊变为空，但 `kind` 仍是 `folder`——它依旧不能被直接打标签，不会"变回" string。
+
+`scenario: a same-group name collision across branches is rejected, not silently merged`
+
+- 组里已有 `rev` 下的子值 `leg2`；用户在另一个根值 `breakout` 下也尝试新增一个同样 slug 成 `leg2` 的子值，操作被拒绝并提示"leg2 已存在于 Rev › Leg2"，原有的 `rev › leg2` 不被悄悄改名或换父。
+
+`scenario: the Review/Annotation quick-pick and the Settings vocabulary editor both distinguish folders from strings`
+
+- Annotation 页 QuickTag 里，folder 值只显示 `▸`、点击/hover 只展开子菜单、没有勾选态，哪怕它当前 0 个子值；`string` 值点击才会切换它自己的 tag 且面板不关闭，可连续选多个；已选 `string`（哪怕在深层）浮到最外层 chip 并显示面包屑，folder 永不出现在"已应用"的浮动 chip 里。
+- Home Settings 里，新建 value 时可选类型（默认 `String tag`），落在第 3 级时只提供 `String tag`；`folder` 行显示分类夹样式且有「+ 子值」，`string` 行没有；用"移动到…"挂到另一个 folder 下全程不需要离开 Settings 窗口；既有的重命名 / 归档 / 恢复 / 永久删除机制对两种 `kind` 同样生效，且都不触碰 `kind` 本身。
+
+`scenario: the browse rail nests a folder's aggregated gallery above its per-string sub-buckets`
+
+- 按 `setup` pivot 浏览：`rev`（folder）桶展开后表头计数与画廊是 `bearleg1` ∪ `bearleg2` 的去重并集；其下缩进嵌套 `bearleg1`、`bearleg2` 两个子桶，各自计数与画廊只含自己精确命中；折叠 `rev` 会把聚合画廊与两个子桶一起收起。
+- 一个当前 0 个子值的 folder 桶展开后聚合画廊为空、表头计数为 0，而不是不可展开或报错。
+- 所有 value 都是 `string` 的既有 group 渲染出的桶列表与升级前逐字节一致。
+- 滚轮/点击导航到一个祖先桶处于折叠态的深层子桶时，整条祖先链一起展开，目标缩略图正确进入可视区域。
+
+### 完成定义
+
+- 新增纯函数单测（`shared/tagValueTree.ts`：build / flatten / path / `leafDescendants`（含 0 子值 folder 返回空集）/ depth / 环检测）与 Vitest 全绿；新增 main 侧"值→string 集合"解析的单测。
+- `vocab-manage.spec.ts`（`kind` 创建后不可变、目标必须是未归档 folder 才能挂子值、自环/深度/子树逐节点校验、第 3 级只能建 string、folder 深度上限第 2 级、folder 按子值数而非聚合数触发删除确认、group 级用量走去重查询、folder 与 string 的视觉区分）、`navigation.spec.ts`（嵌套桶聚合 + 祖先链展开）与 Review/Annotation 相关 e2e 按上面 scenario 扩展；`npm run typecheck`、`npm run lint`、`npm run build`、`npm test` 全绿；golden-DB 迁移回归覆盖 migration 011。
+- 全库范围内，`entry_tags`/`annotation_tags` 任何时刻都不出现 `kind==='folder'` 的 value id；`tagQuery.ts`、`viewMatcher.ts`、`statistics.ts` 的每个匹配路径都经过统一的"值→string 集合"解析；所有 value 都是 `string` 的既有 group，其查询命中、分桶渲染与统计结果与升级前逐字节一致。
+
+**实现状态（已落地）**
+
+- Tier 1（数据层）：`shared/domain.ts` 新增 `TagValueKind`/`TagValueNode`/`TagGroupView.entryCount`；新纯函数模块 `shared/tagValueTree.ts`（build/flatten/path/resolveValueIds/depthOf/subtreeHeight/isDescendant/maxDepthForKind，31 个 Vitest 单测）；migration 011（`tag_values` 新增可空 `parent_value` 与带默认值 `kind`，纯增量、零数据改动）；`vocabulary.ts` 的 `defineValue` 新增创建期校验（parent 必须存在/同组/未归档/是 folder/非自身，深度与 folder 深度上限双重校验）且 upsert 冲突时绝不改写 `kind`/`parent_value`；新增 `reparentValue`（目标校验 + 移动子树逐节点按自身 kind 复核深度上限，而非只看一个标量子树高度）。
+- **实现比 spec 原文更简单**：main 侧"值→string 集合"解析没有用 SQL 递归 CTE，而是复用 `shared/tagValueTree.ts` 里同一份纯函数（`resolveValueIds`）——main 一次性拉某 group 的扁平行喂给它，展开结果再灌进 `tagQuery.ts`/`viewMatcher.ts`/`statistics.ts` 里既有的 `value IN (...)` SQL；`listGroups` 对每个 node（不论 kind）复用同一个 `countEntriesForTag`，因为该函数内部已做这层展开，folder 的聚合数自动正确。
+- Tier 2（渲染层）：`ContextMenu.tsx` 新增 `MenuItem.keepOpen`；`QuickTag.tsx` 的 folder 值在根层只展开一个复用 `ContextMenu` 的 flyout（从不 toggle、从不浮动到"已应用"），string 值行为不变，搜索抽屉只列 string 且带面包屑；`SettingsDialog.tsx` 递归渲染整棵树、新增类型选择器（第 3 级只给 string）、"移动到…"选择器（仅列未归档 folder）、folder 专属删除确认（按子值数而非聚合数）与跨分支同名 slug 的内联报错守卫；`GroupBrowser.tsx` 的 `Bucket` 新增 `children`，桶递归渲染，`revealBucket` 展开整条祖先链；`App.tsx` 的分桶 effect 改递归（对每个 node 照旧调一次 `queryEntriesByTag`，folder 自动拿到聚合结果），高亮改 `flashTagsHighlight(tags: Tag[])` 并新增 `resolveHighlightTags` 在派发前把 folder 标签展开成叶子标签数组。
+- Tier 3（测试）：全库 44 处既有 `store.defineValue`/`api.defineValue` 调用点补齐新必填的 `kind` 字段；`vocab-manage.spec.ts` 新增 12 个场景测试覆盖上面全部 9 类 scenario；`boot.spec.ts`、`tests/e2e/data-migration.spec.ts` 的 schema 版本断言由 v10 改 v11，golden-DB 迁移回归保持绿色。
+- **兼容性复查追加的修复**（后续 `检查兼容性` 请求发现）：`App.tsx` 的过滤 chip 标签查找、`ViewBuilder.tsx` 的谓词选择器、`StatsSampleDialog.tsx` 的样本范围选择器三处原来直接读 `group.values`（现为仅含根节点的树），导致嵌套级联值无法被选中/查不到标签——已改用 `flattenTagValueTree` 摊平整棵树（folder 一并列出，作为合法的粗粒度筛选谓词），嵌套值以面包屑显示。AI 只读边界 `readRepository.ts` 的 `tagUsageCounts` 原来做精确 `value = ?` 匹配，会把子值正被大量使用的 folder 误报成 0 用量——已改用 `resolveTagPredicateValues` 展开后再统计；`searchEntries`/`searchSamples`/`prepareSampleStudy` 因为已经走 `runViewQuery`，天然已兼容，未改动。**新增写路径守卫**：`entryStore.insertEntryTags` 与 `annotationIndex.projectEntryAnnotations` 原本对任意 `Tag` 一律写入、不校验——一个 folder id 一旦被写进 `entry_tags`/`annotation_tags`，会因为所有读路径都只展开 folder、从不字面匹配它自身，而变成永久查不到的"僵尸标签"（静默数据完整性问题）。新增 `vocabulary.assertTaggableValue(db, group, value)`，在两个写入点各校验一次：只有正查到 `kind==='folder'` 才拒绝，未注册的值一律放行（保持"注册表声明独立于使用"这一贯例不变）；新增 e2e 场景验证该守卫，并保留一条未声明值直接使用不受影响的对照断言。
+- 全库门禁验证：`npm run typecheck`（node+web+test）/`npm run lint`/`npm run test:unit`（63/63，7 文件）/`npx playwright test`（全量 153 项：152 绿 + 1 项 `ai-access.spec.ts` 的网络 `fetch` 端口计时类偶发失败，单独重跑通过，与本 slice 改动无关）。

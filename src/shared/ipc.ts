@@ -102,6 +102,7 @@ export interface IpcApi {
   setGroupPinned(id: string, pinned: boolean): Promise<void>;
   reorderGroups(ids: string[]): Promise<void>;
   reorderValues(groupId: string, values: string[]): Promise<void>;
+  reparentValue(groupId: string, value: string, newParentValue: string | null): Promise<void>;
   getStampLibrary(): Promise<{ canvasJson: string }>;
   saveStampLibrary(canvasJson: string): Promise<void>;
   runView(query: ViewQuery): Promise<ViewMatch[]>;
@@ -179,6 +180,7 @@ export const IpcChannel = {
   setGroupPinned: 'vocab:set-group-pinned',
   reorderGroups: 'vocab:reorder-groups',
   reorderValues: 'vocab:reorder-values',
+  reparentValue: 'vocab:reparent-value',
   getStampLibrary: 'stamp:get-library',
   saveStampLibrary: 'stamp:save-library',
   runView: 'view:run',

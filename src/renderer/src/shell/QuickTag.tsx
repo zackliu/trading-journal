@@ -1,5 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { Tag, TagGroupView } from '../../../shared/domain';
+import type { Tag, TagGroupView, TagValueNode } from '../../../shared/domain';
+import { flattenTagValueTree, tagValuePath } from '../../../shared/tagValueTree';
+import { ContextMenu, type MenuItem } from './ContextMenu';
+import { Icon } from './icons';
 import { useOverlay } from './overlays';
 
 interface Props {
@@ -18,6 +21,12 @@ interface Props {
  * anything that doesn't fit collapses into a "+N" that opens a bounded, scrollable, searchable drawer.
  * Selecting only — new values are created in Settings. Same mechanism for a whole review or one
  * annotation (no special annotation type).
+ *
+ * Slice 11 cascading values: a root value may be a plain string (click toggles, unchanged) or a
+ * folder (click opens a nested flyout of its children, reusing ContextMenu's branch rendering
+ * unmodified — folders only ever expand, never toggle, never float to the front as "applied"). The
+ * search drawer only ever lists strings (folders aren't directly appliable), each shown with its
+ * full breadcrumb path when nested so it reads unambiguously outside its tree context.
  */
 export function QuickTag({ groups, selected, disabled = false, onToggle, onOpenSettings }: Props): JSX.Element {
   const [showAll, setShowAll] = useState(false);
@@ -54,6 +63,86 @@ function isOn(selected: Tag[], groupId: string, value: string): boolean {
   return selected.some((t) => t.group === groupId && t.value === value);
 }
 
+/** Build a ContextMenu item tree from a folder's children: a nested folder becomes a branch (opens
+ *  further, unmodified — ContextMenu already renders `items` as expand-only); a string becomes a
+ *  leaf that toggles the tag and stays open (`keepOpen`) so several leaves can be picked in one visit. */
+function folderMenuItems(
+  nodes: TagValueNode[],
+  groupId: string,
+  selected: Tag[],
+  onToggle: (tag: Tag, on: boolean) => void,
+): MenuItem[] {
+  return nodes.map((node) => {
+    const testId = `qtag-${groupId}-${node.value}`;
+    if (node.kind === 'folder') {
+      return {
+        label: node.label ?? node.value,
+        icon: 'folder',
+        testId,
+        items: folderMenuItems(node.children, groupId, selected, onToggle),
+      };
+    }
+    const on = isOn(selected, groupId, node.value);
+    return {
+      label: node.label ?? node.value,
+      active: on,
+      keepOpen: true,
+      testId,
+      onClick: () => onToggle({ group: groupId, value: node.value }, !on),
+    };
+  });
+}
+
+/** A root-level folder chip: click opens a flyout of its children anchored below it. Never toggles,
+ *  never floats to the front — it stays in its natural Settings position among the root siblings. */
+function FolderChip({
+  node,
+  groupId,
+  selected,
+  disabled,
+  onToggle,
+}: {
+  node: TagValueNode;
+  groupId: string;
+  selected: Tag[];
+  disabled: boolean;
+  onToggle: (tag: Tag, on: boolean) => void;
+}): JSX.Element {
+  const ref = useRef<HTMLButtonElement>(null);
+  const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null);
+  return (
+    <>
+      <button
+        type="button"
+        ref={ref}
+        data-chip=""
+        className="qchip qchip--folder"
+        data-testid={`qtag-${groupId}-${node.value}`}
+        aria-haspopup="menu"
+        aria-expanded={menuPos !== null}
+        title={node.label ?? node.value}
+        disabled={disabled}
+        onClick={() => {
+          const rect = ref.current?.getBoundingClientRect();
+          setMenuPos(rect ? { x: rect.left, y: rect.bottom + 4 } : { x: 0, y: 0 });
+        }}
+      >
+        <Icon name="folder" />
+        <span>{node.label ?? node.value}</span>
+        <Icon name="chevronright" />
+      </button>
+      {menuPos ? (
+        <ContextMenu
+          x={menuPos.x}
+          y={menuPos.y}
+          items={folderMenuItems(node.children, groupId, selected, onToggle)}
+          onClose={() => setMenuPos(null)}
+        />
+      ) : null}
+    </>
+  );
+}
+
 function GroupQuickPick({
   group,
   selected,
@@ -73,10 +162,20 @@ function GroupQuickPick({
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   const [query, setQuery] = useState('');
 
-  // Applied values float to the front (each partition in Settings order) so they're always visible.
-  const applied = group.values.filter((v) => isOn(selected, group.id, v.value));
-  const rest = group.values.filter((v) => !isOn(selected, group.id, v.value));
-  const ordered = [...applied, ...rest];
+  // Root-level chips: applied STRINGS float to the front (folders never toggle, so they never
+  // participate in this reorder — they stay put among the root siblings, expand-only).
+  const appliedRoots = group.values.filter((v) => v.kind === 'string' && isOn(selected, group.id, v.value));
+  const restRoots = group.values.filter((v) => !(v.kind === 'string' && isOn(selected, group.id, v.value)));
+  const ordered = [...appliedRoots, ...restRoots];
+
+  // The search drawer only ever lists strings (folders aren't directly appliable), flattened across
+  // every depth. `flatWithParents` keeps every node (folders included) purely to walk breadcrumbs.
+  const flatWithParents = flattenTagValueTree(group.values);
+  const allLeaves = flatWithParents.filter((v) => v.kind === 'string');
+  const appliedLeaves = allLeaves.filter((v) => isOn(selected, group.id, v.value));
+  const restLeaves = allLeaves.filter((v) => !isOn(selected, group.id, v.value));
+  const orderedLeaves = [...appliedLeaves, ...restLeaves];
+  const pathLabel = (leaf: TagValueNode): string => tagValuePath(flatWithParents, leaf.value);
 
   // Measure how many chips overflow the two-row area (a whole third-row chip → the "+N" count).
   useLayoutEffect(() => {
@@ -111,8 +210,8 @@ function GroupQuickPick({
 
   const q = query.trim().toLowerCase();
   const listed = q
-    ? group.values.filter((v) => (v.label ?? v.value).toLowerCase().includes(q) || v.value.includes(q))
-    : ordered;
+    ? allLeaves.filter((v) => (v.label ?? v.value).toLowerCase().includes(q) || v.value.includes(q))
+    : orderedLeaves;
 
   const toggleDrawer = (): void => {
     setOpen((o) => {
@@ -130,24 +229,32 @@ function GroupQuickPick({
     <div className="qtag__group" data-testid={`qtag-group-${group.id}`} ref={groupRef}>
       <div className="qtag__vals">
         <div className="qtag__chips" ref={chipsRef}>
-          {ordered.map((v) => {
-            const on = isOn(selected, group.id, v.value);
-            return (
+          {ordered.map((node) =>
+            node.kind === 'folder' ? (
+              <FolderChip
+                key={node.value}
+                node={node}
+                groupId={group.id}
+                selected={selected}
+                disabled={disabled}
+                onToggle={onToggle}
+              />
+            ) : (
               <button
-                key={v.value}
+                key={node.value}
                 type="button"
                 data-chip=""
-                className={`qchip${on ? ' is-on' : ''}`}
-                data-testid={`qtag-${group.id}-${v.value}`}
-                aria-pressed={on}
-                title={v.label ?? v.value}
+                className={`qchip${isOn(selected, group.id, node.value) ? ' is-on' : ''}`}
+                data-testid={`qtag-${group.id}-${node.value}`}
+                aria-pressed={isOn(selected, group.id, node.value)}
+                title={node.label ?? node.value}
                 disabled={disabled}
-                onClick={() => onToggle({ group: group.id, value: v.value }, !on)}
+                onClick={() => onToggle({ group: group.id, value: node.value }, !isOn(selected, group.id, node.value))}
               >
-                {v.label ?? v.value}
+                {node.label ?? node.value}
               </button>
-            );
-          })}
+            ),
+          )}
         </div>
         <button
           type="button"
@@ -196,7 +303,7 @@ function GroupQuickPick({
                     onClick={() => onToggle({ group: group.id, value: v.value }, !on)}
                   >
                     <span className="qdrawer__check" aria-hidden="true" />
-                    <span className="qdrawer__name">{v.label ?? v.value}</span>
+                    <span className="qdrawer__name">{pathLabel(v)}</span>
                     <span className="qdrawer__count">{v.count}</span>
                   </button>
                 );
@@ -208,3 +315,4 @@ function GroupQuickPick({
     </div>
   );
 }
+

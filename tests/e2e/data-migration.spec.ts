@@ -24,7 +24,7 @@ test('an older journal migrates forward with every review preserved, and is back
   const ping = await page.evaluate(() =>
     (globalThis as unknown as { api: { ping(): Promise<{ userVersion: number }> } }).api.ping(),
   );
-  expect(ping.userVersion).toBe(10);
+  expect(ping.userVersion).toBe(11);
 
   // The entry and its tags survived.
   const entries = await store.listEntries(page);
@@ -115,7 +115,7 @@ test('a v9 journal gains only layer ownership while its complete canvas structur
   const ping = await page.evaluate(() =>
     (globalThis as unknown as { api: { ping(): Promise<{ userVersion: number }> } }).api.ping(),
   );
-  expect(ping.userVersion).toBe(10);
+  expect(ping.userVersion).toBe(11);
 
   const entries = await store.listEntries(page);
   expect(entries).toHaveLength(1);

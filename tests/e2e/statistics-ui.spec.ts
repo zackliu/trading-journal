@@ -67,13 +67,13 @@ async function drawRectangle(page: Page): Promise<void> {
 
 async function seedFullStudy(page: Page): Promise<void> {
   await store.defineGroup(page, { id: 'day', label: 'Day', pinned: false });
-  await store.defineValue(page, { groupId: 'day', value: 'bull', label: 'Bull' });
-  await store.defineValue(page, { groupId: 'day', value: 'bear', label: 'Bear' });
+  await store.defineValue(page, { kind: 'string', groupId: 'day', value: 'bull', label: 'Bull' });
+  await store.defineValue(page, { kind: 'string', groupId: 'day', value: 'bear', label: 'Bear' });
   await store.defineGroup(page, { id: 'setup', label: 'Setup', pinned: false });
-  await store.defineValue(page, { groupId: 'setup', value: 'h2', label: 'H2' });
+  await store.defineValue(page, { kind: 'string', groupId: 'setup', value: 'h2', label: 'H2' });
   await store.defineGroup(page, { id: 'context', label: 'Context', pinned: false });
-  await store.defineValue(page, { groupId: 'context', value: 'trend', label: 'Trend' });
-  await store.defineValue(page, { groupId: 'context', value: 'range', label: 'Range' });
+  await store.defineValue(page, { kind: 'string', groupId: 'context', value: 'trend', label: 'Trend' });
+  await store.defineValue(page, { kind: 'string', groupId: 'context', value: 'range', label: 'Range' });
   await store.defineDimension(page, { id: 'r', label: 'R multiple', type: 'number' });
   await store.defineDimension(page, { id: 'outcome', label: 'Outcome', type: 'string' });
   await store.defineResultValue(page, 'outcome', 'win', 'Win');
@@ -315,7 +315,7 @@ test('deleting an evidence review closes the session and recalculates statistics
 test('archived predicates remain visible and removable in the statistics sample editor', async () => {
   const { app, page } = await launchApp(tempDataDir());
   await store.defineGroup(page, { id: 'setup', label: 'Setup', pinned: false });
-  await store.defineValue(page, { groupId: 'setup', value: 'h2', label: 'H2' });
+  await store.defineValue(page, { kind: 'string', groupId: 'setup', value: 'h2', label: 'H2' });
   await store.defineDimension(page, { id: 'r', label: 'R multiple', type: 'number' });
   const sample = annotation('archived-filter-sample', [{ group: 'setup', value: 'h2' }], { r: 1 });
   await store.createEntry(page, {
@@ -365,7 +365,7 @@ test('a failed dirty save blocks entry into the statistics workspace', async () 
 test('classification sample editing distinguishes no population from unrecorded results', async () => {
   const { app, page } = await launchApp(tempDataDir());
   await store.defineGroup(page, { id: 'setup', label: 'Setup', pinned: false });
-  await store.defineValue(page, { groupId: 'setup', value: 'h2', label: 'H2' });
+  await store.defineValue(page, { kind: 'string', groupId: 'setup', value: 'h2', label: 'H2' });
   await store.defineDimension(page, { id: 'r', label: 'R multiple', type: 'number' });
   const sample = annotation('missing-r', [{ group: 'setup', value: 'h2' }]);
   await store.createEntry(page, {

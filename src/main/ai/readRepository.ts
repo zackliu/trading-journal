@@ -17,6 +17,7 @@ import type {
 } from '../../shared/aiAccess';
 import type { InternalLinkTarget, Result, Tag, TextLinkSpan, ViewQuery } from '../../shared/domain';
 import { splitGraphemes } from '../../shared/graphemes';
+import { resolveTagPredicateValues } from '../store/tagQuery';
 import { viewQuerySchema } from '../store/validation';
 import { runViewQuery } from '../store/viewMatcher';
 
@@ -585,22 +586,29 @@ export class AiReadRepository {
     AiVocabularyItem,
     'usageCount' | 'entryUsageCount' | 'annotationUsageCount' | 'annotationEntryUsageCount'
   > {
+    // A folder is never itself tagged — resolve to its string descendants first (a plain string
+    // resolves to itself), so a folder's usage reflects its subtree instead of misreporting zero.
+    const values = resolveTagPredicateValues(this.database, group, [value]);
+    if (values.length === 0) {
+      return { usageCount: 0, entryUsageCount: 0, annotationUsageCount: 0, annotationEntryUsageCount: 0 };
+    }
+    const placeholders = values.map(() => '?').join(',');
     const usageCount = this.database
       .prepare(
         'SELECT COUNT(DISTINCT entry_id) AS count FROM (' +
-          'SELECT entry_id FROM entry_tags WHERE "group" = ? AND value = ? UNION ' +
-          'SELECT entry_id FROM annotation_tags WHERE "group" = ? AND value = ?)',
+          `SELECT entry_id FROM entry_tags WHERE "group" = ? AND value IN (${placeholders}) UNION ` +
+          `SELECT entry_id FROM annotation_tags WHERE "group" = ? AND value IN (${placeholders}))`,
       )
-      .get(group, value, group, value) as { count: number };
+      .get(group, ...values, group, ...values) as { count: number };
     const entryUsageCount = this.database
-      .prepare('SELECT COUNT(DISTINCT entry_id) AS count FROM entry_tags WHERE "group" = ? AND value = ?')
-      .get(group, value) as { count: number };
+      .prepare(`SELECT COUNT(DISTINCT entry_id) AS count FROM entry_tags WHERE "group" = ? AND value IN (${placeholders})`)
+      .get(group, ...values) as { count: number };
     const annotationUsage = this.database
       .prepare(
         'SELECT COUNT(*) AS annotation_count, COUNT(DISTINCT entry_id) AS entry_count ' +
-          'FROM annotation_tags WHERE "group" = ? AND value = ?',
+          `FROM annotation_tags WHERE "group" = ? AND value IN (${placeholders})`,
       )
-      .get(group, value) as { annotation_count: number; entry_count: number };
+      .get(group, ...values) as { annotation_count: number; entry_count: number };
     return {
       usageCount: usageCount.count,
       entryUsageCount: entryUsageCount.count,

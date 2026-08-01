@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import type { ArchivedVocab, TagGroup, TagGroupView, TagValue } from '../../../shared/domain';
+import type { ArchivedVocab, TagGroup, TagGroupView, TagValue, TagValueKind, TagValueNode } from '../../../shared/domain';
+import { MAX_TAG_VALUE_DEPTH, flattenTagValueTree, isDescendant, tagValuePath } from '../../../shared/tagValueTree';
 import { ConfirmDialog } from './ConfirmDialog';
 import { EditableName } from './EditableName';
 import { Icon } from './icons';
@@ -14,6 +15,7 @@ interface Props {
   onDeleteGroup: (id: string) => void;
   onDefineValue: (value: TagValue) => void;
   onDeleteValue: (groupId: string, value: string) => void;
+  onReparentValue: (groupId: string, value: string, newParentValue: string | null) => void;
   onSetPinned: (id: string, pinned: boolean) => void;
   onReorderGroups: (ids: string[]) => void;
   onReorderValues: (groupId: string, values: string[]) => void;
@@ -26,7 +28,7 @@ interface Props {
 
 type PendingDelete =
   | { kind: 'group'; groupId: string; label: string; count: number }
-  | { kind: 'value'; groupId: string; value: string; label: string; count: number };
+  | { kind: 'value'; groupId: string; value: string; label: string; count: number; valueKind: TagValueKind; childCount: number };
 
 /**
  * The independent Settings window (Home → Settings): declare classification groups and their values,
@@ -44,13 +46,27 @@ export function SettingsDialog(props: Props): JSX.Element {
   useOverlay(props.onClose);
 
   const requestDeleteGroup = (group: TagGroupView): void => {
-    const count = group.values.reduce((n, v) => n + v.count, 0);
-    if (count > 0) setPending({ kind: 'group', groupId: group.id, label: group.label, count });
+    if (group.entryCount > 0) setPending({ kind: 'group', groupId: group.id, label: group.label, count: group.entryCount });
     else props.onDeleteGroup(group.id);
   };
-  const requestDeleteValue = (groupId: string, value: string, label: string, count: number): void => {
-    if (count > 0) setPending({ kind: 'value', groupId, value, label, count });
-    else props.onDeleteValue(groupId, value);
+  // A string confirms on its own usage count (unchanged); a folder confirms on whether it currently
+  // HAS children (structural), regardless of its aggregate count — a folder with children but zero
+  // aggregate usage must still confirm, since deleting it moves those children to the top level.
+  const requestDeleteValue = (groupId: string, node: TagValueNode): void => {
+    const shouldConfirm = node.kind === 'folder' ? node.children.length > 0 : node.count > 0;
+    if (shouldConfirm) {
+      setPending({
+        kind: 'value',
+        groupId,
+        value: node.value,
+        label: node.label ?? node.value,
+        count: node.count,
+        valueKind: node.kind,
+        childCount: node.children.length,
+      });
+    } else {
+      props.onDeleteValue(groupId, node.value);
+    }
   };
   const confirmDelete = (): void => {
     if (!pending) return;
@@ -64,6 +80,14 @@ export function SettingsDialog(props: Props): JSX.Element {
     const id = slugify(label);
     if (!id) {
       setError('enter a group name');
+      return;
+    }
+    // Symbols like + and & are stripped when deriving the id, so two differently-typed names (e.g.
+    // "Setup" and "Setup+") can slugify to the same id — without this check the second would
+    // silently relabel/re-pin the first instead of failing. Only active groups block a new id: an
+    // archived group's own id stays open so retyping its exact name still revives it (as today).
+    if (groups.some((g) => g.id === id)) {
+      setError('a group with this name already exists');
       return;
     }
     props.onDefineGroup({ id, label, pinned: true });
@@ -133,9 +157,19 @@ export function SettingsDialog(props: Props): JSX.Element {
         {pending ? (
           <ConfirmDialog
             title={pending.kind === 'group' ? 'Archive group?' : 'Archive value?'}
-            message={`“${pending.label}” is used by ${pending.count} review${
-              pending.count === 1 ? '' : 's'
-            }. It will be hidden from the ribbon but kept, and you can restore it from Archived below.`}
+            message={
+              pending.kind === 'group'
+                ? `"${pending.label}" is used by ${pending.count} review${
+                    pending.count === 1 ? '' : 's'
+                  }. It will be hidden from the ribbon but kept, and you can restore it from Archived below.`
+                : pending.valueKind === 'folder'
+                  ? `"${pending.label}" contains ${pending.childCount} sub-value${
+                      pending.childCount === 1 ? '' : 's'
+                    }. They won't be deleted — they'll show at the top level until you restore this folder or move them elsewhere. You can restore it from Archived below.`
+                  : `"${pending.label}" is used by ${pending.count} review${
+                      pending.count === 1 ? '' : 's'
+                    }. It will be hidden from the ribbon but kept, and you can restore it from Archived below.`
+            }
             confirmLabel="Archive"
             onConfirm={confirmDelete}
             onCancel={() => setPending(null)}
@@ -225,28 +259,37 @@ function ArchivedSection({
   );
 }
 
+interface ValueTreeActions {
+  onDefineValue: (value: TagValue) => void;
+  onReorderValues: (groupId: string, values: string[]) => void;
+  onReparentValue: (groupId: string, value: string, newParentValue: string | null) => void;
+  requestDeleteValue: (groupId: string, node: TagValueNode) => void;
+}
+
+/** Folders eligible as a new parent for `node`: active folders in the group, excluding `node` itself
+ *  and any of `node`'s own descendants (moving under a descendant would create a cycle). */
+function moveTargets(flat: TagValueNode[], node: TagValueNode): TagValueNode[] {
+  return flat.filter(
+    (candidate) => candidate.kind === 'folder' && candidate.value !== node.value && !isDescendant(flat, candidate.value, node.value),
+  );
+}
+
 function GroupRow(
   props: Props & {
     group: TagGroupView;
     handle: DragHandle;
     requestDeleteGroup: (group: TagGroupView) => void;
-    requestDeleteValue: (groupId: string, value: string, label: string, count: number) => void;
+    requestDeleteValue: (groupId: string, node: TagValueNode) => void;
   },
 ): JSX.Element {
   const { group, handle } = props;
-  const [value, setValue] = useState('');
-  const [error, setError] = useState(false);
-
-  const addValue = (): void => {
-    const label = value.trim();
-    const id = slugify(label);
-    if (!id) {
-      setError(true);
-      return;
-    }
-    props.onDefineValue({ groupId: group.id, value: id, label });
-    setValue('');
-    setError(false);
+  const flat = flattenTagValueTree(group.values);
+  const existingIds = new Set(flat.map((v) => v.value));
+  const actions: ValueTreeActions = {
+    onDefineValue: props.onDefineValue,
+    onReorderValues: props.onReorderValues,
+    onReparentValue: props.onReparentValue,
+    requestDeleteValue: props.requestDeleteValue,
   };
 
   return (
@@ -292,44 +335,187 @@ function GroupRow(
             items={group.values}
             getKey={(v) => v.value}
             onReorder={(order) => props.onReorderValues(group.id, order)}
-            renderItem={(v, vhandle) => (
-              <div className="svalue" data-testid={`settings-value-${group.id}-${v.value}`}>
-                <button type="button" className="grip grip--sm" aria-label="Drag to reorder value" {...vhandle}>
-                  <Icon name="grip" />
-                </button>
-                <EditableName
-                  value={v.label ?? v.value}
-                  testId={`settings-value-name-${group.id}-${v.value}`}
-                  onSave={(label) => props.onDefineValue({ groupId: group.id, value: v.value, label })}
-                />
-                <span className="svalue__count">{v.count}</span>
-                <button
-                  type="button"
-                  className="svalue__x"
-                  aria-label={`delete ${v.value}`}
-                  data-testid={`settings-del-value-${group.id}-${v.value}`}
-                  onClick={() => props.requestDeleteValue(group.id, v.value, v.label ?? v.value, v.count)}
-                >
-                  ×
-                </button>
-              </div>
+            renderItem={(node, vhandle) => (
+              <ValueNodeRow groupId={group.id} node={node} handle={vhandle} flat={flat} actions={actions} />
             )}
           />
         ) : null}
-        <input
-          className={`sgroup__add${error ? ' is-error' : ''}`}
+        <AddValueRow
+          depth={1}
           placeholder="+ value, e.g. TRD"
-          data-testid={`settings-add-value-${group.id}`}
-          value={value}
-          onChange={(e) => {
-            setValue(e.target.value);
-            setError(false);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') addValue();
+          testIdSuffix={group.id}
+          existingIds={existingIds}
+          onAdd={(label, kind) => {
+            const id = slugify(label);
+            props.onDefineValue({ groupId: group.id, value: id, label, kind, parentValue: undefined });
           }}
         />
       </div>
     </section>
   );
 }
+
+/** One value's row, plus (if it's a folder) its own nested sibling list and "+ sub-value" row \u2014
+ *  recursive, so root and every nested depth share exactly one rendering path. */
+function ValueNodeRow({
+  groupId,
+  node,
+  handle,
+  flat,
+  actions,
+}: {
+  groupId: string;
+  node: TagValueNode;
+  handle: DragHandle;
+  flat: TagValueNode[];
+  actions: ValueTreeActions;
+}): JSX.Element {
+  const groupHasAnyFolder = flat.some((v) => v.kind === 'folder');
+  const targets = groupHasAnyFolder ? moveTargets(flat, node) : [];
+  const canHaveChildren = node.kind === 'folder' && node.depth < MAX_TAG_VALUE_DEPTH;
+  const existingIds = new Set(flat.map((v) => v.value));
+
+  return (
+    <div className="svalue-tree" data-testid={`settings-value-tree-${groupId}-${node.value}`}>
+      <div className={`svalue${node.kind === 'folder' ? ' svalue--folder' : ''}`} data-testid={`settings-value-${groupId}-${node.value}`}>
+        <button type="button" className="grip grip--sm" aria-label="Drag to reorder value" {...handle}>
+          <Icon name="grip" />
+        </button>
+        {node.kind === 'folder' ? <Icon name="folder" /> : <span className="svalue__icon-space" />}
+        <EditableName
+          value={node.label ?? node.value}
+          testId={`settings-value-name-${groupId}-${node.value}`}
+          onSave={(label) =>
+            actions.onDefineValue({ groupId, value: node.value, label, kind: node.kind, parentValue: node.parentValue })
+          }
+        />
+        <span className="svalue__count">{node.count}</span>
+        {groupHasAnyFolder ? (
+          <select
+            className="svalue__move"
+            aria-label={`move ${node.label ?? node.value} to`}
+            data-testid={`settings-move-${groupId}-${node.value}`}
+            value={node.parentValue ?? ''}
+            onChange={(e) => actions.onReparentValue(groupId, node.value, e.target.value === '' ? null : e.target.value)}
+          >
+            <option value="">Top level</option>
+            {targets.map((folder) => (
+              <option key={folder.value} value={folder.value}>
+                {tagValuePath(flat, folder.value)}
+              </option>
+            ))}
+          </select>
+        ) : null}
+        <button
+          type="button"
+          className="svalue__x"
+          aria-label={`delete ${node.value}`}
+          data-testid={`settings-del-value-${groupId}-${node.value}`}
+          onClick={() => actions.requestDeleteValue(groupId, node)}
+        >
+          ×
+        </button>
+      </div>
+      {node.kind === 'folder' ? (
+        <div className="svalue__children">
+          {node.children.length > 0 ? (
+            <SortableList
+              items={node.children}
+              getKey={(v) => v.value}
+              onReorder={(order) => actions.onReorderValues(groupId, order)}
+              renderItem={(child, childHandle) => (
+                <ValueNodeRow groupId={groupId} node={child} handle={childHandle} flat={flat} actions={actions} />
+              )}
+            />
+          ) : null}
+          {canHaveChildren ? (
+            <AddValueRow
+              depth={node.depth + 1}
+              placeholder="+ sub-value"
+              testIdSuffix={`${groupId}-${node.value}`}
+              existingIds={existingIds}
+              onAdd={(label, kind) => {
+                const id = slugify(label);
+                actions.onDefineValue({ groupId, value: id, label, kind, parentValue: node.value });
+              }}
+            />
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** A value-creation row shared by the group's root "+ value" and every folder's "+ sub-value": name +
+ *  (below the max depth) a kind selector, mirroring ResultSettingsDialog's type-dropdown pattern. At
+ *  the deepest allowed depth only a string tag may be created (a folder there could never gain
+ *  children and would be a permanent dead end), so the selector is hidden and the kind is forced. */
+function AddValueRow({
+  depth,
+  placeholder,
+  testIdSuffix,
+  existingIds,
+  onAdd,
+}: {
+  depth: number;
+  placeholder: string;
+  testIdSuffix: string;
+  existingIds: Set<string>;
+  onAdd: (label: string, kind: TagValueKind) => void;
+}): JSX.Element {
+  const [value, setValue] = useState('');
+  const [kind, setKind] = useState<TagValueKind>('string');
+  const [error, setError] = useState<string | null>(null);
+  const canBeFolder = depth < MAX_TAG_VALUE_DEPTH;
+
+  const submit = (): void => {
+    const label = value.trim();
+    const id = slugify(label);
+    if (!id) {
+      setError('enter a name');
+      return;
+    }
+    if (existingIds.has(id)) {
+      setError('already exists in this group');
+      return;
+    }
+    onAdd(label, canBeFolder ? kind : 'string');
+    setValue('');
+    setKind('string');
+    setError(null);
+  };
+
+  return (
+    <div className="sgroup__addrow">
+      <input
+        className={`sgroup__add${error ? ' is-error' : ''}`}
+        placeholder={placeholder}
+        data-testid={`settings-add-value-${testIdSuffix}`}
+        value={value}
+        onChange={(e) => {
+          setValue(e.target.value);
+          setError(null);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') submit();
+        }}
+      />
+      {canBeFolder ? (
+        <select
+          className="settings__input sgroup__kind"
+          data-testid={`settings-add-kind-${testIdSuffix}`}
+          value={kind}
+          onChange={(e) => setKind(e.target.value === 'folder' ? 'folder' : 'string')}
+        >
+          <option value="string">String tag</option>
+          <option value="folder">Folder</option>
+        </select>
+      ) : null}
+      <button type="button" className="settings__btn" data-testid={`settings-add-value-btn-${testIdSuffix}`} onClick={submit}>
+        <Icon name="plus" /> Add
+      </button>
+      {error ? <div className="settings__error">{error}</div> : null}
+    </div>
+  );
+}
+

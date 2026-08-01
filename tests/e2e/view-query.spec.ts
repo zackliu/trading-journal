@@ -123,8 +123,8 @@ test('one entry appears under multiple views with no second stored row', async (
 test('context-sensitive counts recompute under the active filter', async () => {
   const { app, page } = await launchApp(tempDataDir());
   await store.defineGroup(page, { id: 'setup', label: 'Setup', pinned: true });
-  await store.defineValue(page, { groupId: 'setup', value: 'h2' });
-  await store.defineValue(page, { groupId: 'setup', value: 'wedge' });
+  await store.defineValue(page, { kind: 'string', groupId: 'setup', value: 'h2' });
+  await store.defineValue(page, { kind: 'string', groupId: 'setup', value: 'wedge' });
 
   const bull = [{ group: 'day-structure', value: 'bull' }];
   await store.createEntry(page, { canvasJson: CANVAS, entryTags: bull, annotations: [ann('1', [{ group: 'setup', value: 'h2' }])] });

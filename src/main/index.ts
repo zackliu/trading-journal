@@ -6,7 +6,7 @@ import { getJournalId, openDatabase, stampAppVersion, type Db } from './db';
 import { detectImageMime, readImage, storeImage } from './ingest/imageStore';
 import { createEntry, deleteEntry, getEntry, listEntries, queryEntriesByTag, resolveInternalLink, setEntryDate, setEntryImage, setEntryTags, updateEntry, updateEntryCanvas } from './store/entryStore';
 import { queryAnnotationsByTag } from './store/annotationIndex';
-import { defineGroup, defineValue, deleteGroup, deleteValue, listGroups, reorderGroups, reorderValues, setGroupPinned, restoreGroup, restoreValue, purgeGroup, purgeValue, listArchivedGroups } from './store/vocabulary';
+import { defineGroup, defineValue, deleteGroup, deleteValue, listGroups, reorderGroups, reorderValues, reparentValue, setGroupPinned, restoreGroup, restoreValue, purgeGroup, purgeValue, listArchivedGroups } from './store/vocabulary';
 import { listResultDimensions, upsertResultDimension, distinctResultValues, listResultVocabulary, deleteResultDimension, defineResultValue, deleteResultValue, restoreResultDimension, restoreResultValue, listArchivedResults } from './store/resultDimensions';
 import { getStampLibrary, saveStampLibrary } from './store/stampStore';
 import {
@@ -365,6 +365,14 @@ function registerIpc(): void {
   });
   ipcMain.handle(IpcChannel.reorderValues, (_event, groupId: unknown, values: unknown) => {
     reorderValues(requireDb(), kebabSchema.parse(groupId), idListSchema.parse(values));
+  });
+  ipcMain.handle(IpcChannel.reparentValue, (_event, groupId: unknown, value: unknown, newParentValue: unknown) => {
+    reparentValue(
+      requireDb(),
+      kebabSchema.parse(groupId),
+      kebabSchema.parse(value),
+      newParentValue === null ? null : kebabSchema.parse(newParentValue),
+    );
   });
 
   ipcMain.handle(IpcChannel.runView, (_event, raw: unknown) => runViewQuery(requireDb(), viewQuerySchema.parse(raw)));

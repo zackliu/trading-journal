@@ -23,11 +23,13 @@ import type {
   TagGroup,
   TagGroupView,
   TagValue,
+  TagValueNode,
   ViewQuery,
   WorkspaceState,
 } from '../../shared/domain';
 import { formatInternalLink, parseInternalLink } from '../../shared/internalLinks';
 import type { PingResult } from '../../shared/ipc';
+import { flattenTagValueTree, leafDescendants } from '../../shared/tagValueTree';
 import { CanvasEditor } from './editor/CanvasEditor';
 import type {
   AnnotationSelection,
@@ -106,8 +108,21 @@ interface RailSnapshot {
   contextKey: string;
   buckets: Bucket[];
 }
-type FlashReq = { tag: Tag } | { annIds: string[] };
+type FlashReq = { tags: Tag[] } | { annIds: string[] };
 type SaveOutcome = 'saved' | 'skipped' | 'failed';
+
+/** Resolve a browse tag to the set of tags actually stored on annotations/entries: a plain string
+ *  tag resolves to itself; a folder tag resolves to every string descendant in its subtree (the
+ *  same resolution the main process applies when querying/counting) — a folder can never be an
+ *  object's own tag, so highlighting it must OR-match across its descendants instead. */
+function resolveHighlightTags(groups: TagGroupView[], tag: Tag): Tag[] {
+  const group = groups.find((g) => g.id === tag.group);
+  if (!group) return [tag];
+  const node = flattenTagValueTree(group.values).find((v) => v.value === tag.value);
+  if (!node || node.kind === 'string') return [tag];
+  return leafDescendants(node).map((value) => ({ group: tag.group, value }));
+}
+
 interface LinkDialogState {
   context: TextLinkContext;
   initialLink: string;
@@ -167,8 +182,11 @@ function filterChips(
   dimensions: ResultDimension[],
 ): Array<{ text: string; scope: 'entry' | 'annotation' }> {
   const gl = (id: string): string => groups.find((g) => g.id === id)?.label ?? id;
-  const vl = (gid: string, v: string): string =>
-    groups.find((g) => g.id === gid)?.values.find((x) => x.value === v)?.label ?? v;
+  const vl = (gid: string, v: string): string => {
+    const group = groups.find((g) => g.id === gid);
+    if (!group) return v;
+    return flattenTagValueTree(group.values).find((x) => x.value === v)?.label ?? v;
+  };
   const dl = (id: string): string => dimensions.find((d) => d.id === id)?.label ?? id;
   const chips: Array<{ text: string; scope: 'entry' | 'annotation' }> = [];
   for (const p of q.entry)
@@ -879,21 +897,25 @@ export function App(): JSX.Element {
     let cancelled = false;
     void (async () => {
       try {
-        const next = await Promise.all(
-          group.values.map(async (value): Promise<Bucket> => {
-            const ids = new Set(
-              (await window.api.queryEntriesByTag({ group: group.id, value: value.value })).map(
-                (entry) => entry.id,
-              ),
-            );
-            return {
-              key: value.value,
-              label: value.label ?? value.value,
-              entries: ordered.filter((e) => ids.has(e.id)),
-              tag: { group: group.id, value: value.value },
-            };
-          }),
-        );
+        // One node -> one bucket, any kind: `queryEntriesByTag` already resolves a folder's value to
+        // its deduped leaf-string union server-side, so this recurses over the tree unchanged by kind
+        // — a string's bucket is its own exact gallery, a folder's is its own (aggregate) gallery plus
+        // its children's buckets nested below (collapsing it hides everything nested, for free).
+        const buildBucket = async (node: TagValueNode): Promise<Bucket> => {
+          const [rows, children] = await Promise.all([
+            window.api.queryEntriesByTag({ group: group.id, value: node.value }),
+            Promise.all(node.children.map(buildBucket)),
+          ]);
+          const ids = new Set(rows.map((entry) => entry.id));
+          return {
+            key: node.value,
+            label: node.label ?? node.value,
+            entries: ordered.filter((e) => ids.has(e.id)),
+            tag: { group: group.id, value: node.value },
+            children: children.length > 0 ? children : undefined,
+          };
+        };
+        const next = await Promise.all(group.values.map(buildBucket));
         if (!cancelled) setRailSnapshot({ contextKey: railContextKey, buckets: next });
       } catch (err) {
         if (!cancelled) setRailError(err instanceof Error ? err.message : String(err));
@@ -1148,7 +1170,7 @@ export function App(): JSX.Element {
       browserRef.current?.revealBucket(occurrence.bucketKey);
       const annIds = filter.annotation.length > 0 ? activeFilterMatch?.annById.get(occurrence.entryId) : undefined;
       const req: FlashReq | null =
-        occurrence.tag ? { tag: occurrence.tag } : annIds && annIds.length > 0 ? { annIds } : null;
+        occurrence.tag ? { tags: resolveHighlightTags(groups, occurrence.tag) } : annIds && annIds.length > 0 ? { annIds } : null;
       pendingFlashRef.current = req ? { entryId: occurrence.entryId, contextKey, requestId, req } : null;
       const switched = await switchTo(occurrence.entryId, occurrence, stillCurrent);
       if (!switched || !stillCurrent()) {
@@ -1157,11 +1179,11 @@ export function App(): JSX.Element {
       }
       if (req && loadedEntryIdRef.current === occurrence.entryId) {
         if ('annIds' in req) controllerRef.current?.flashAnnotationHighlight(req.annIds);
-        else controllerRef.current?.flashTagHighlight(req.tag);
+        else controllerRef.current?.flashTagsHighlight(req.tags);
         if (pendingFlashRef.current?.requestId === requestId) pendingFlashRef.current = null;
       }
     },
-    [activeFilterMatch, filter.annotation.length, railContextKey, railReady, switchTo],
+    [activeFilterMatch, filter.annotation.length, groups, railContextKey, railReady, switchTo],
   );
 
   useEffect(() => {
@@ -1868,6 +1890,17 @@ export function App(): JSX.Element {
     await window.api.reorderValues(groupId, values);
     await refreshGroups();
   }, [refreshGroups]);
+  // Reparenting is the one cascading-value write the UI doesn't fully pre-validate client-side (the
+  // move-to picker excludes self/descendants/archived targets, but not a target too deep for the
+  // moved subtree to fit) — surface the main process's rejection instead of failing silently.
+  const onReparentValue = useCallback(async (groupId: string, value: string, newParentValue: string | null) => {
+    try {
+      await window.api.reparentValue(groupId, value, newParentValue);
+      await refreshGroups();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }, [refreshGroups]);
   const onRestoreGroup = useCallback(async (id: string) => {
     await window.api.restoreGroup(id);
     await refreshGroups();
@@ -1930,7 +1963,7 @@ export function App(): JSX.Element {
       pendingFlash.requestId === activationRequestRef.current
     ) {
       if ('annIds' in pendingFlash.req) controllerRef.current?.flashAnnotationHighlight(pendingFlash.req.annIds);
-      else controllerRef.current?.flashTagHighlight(pendingFlash.req.tag);
+      else controllerRef.current?.flashTagsHighlight(pendingFlash.req.tags);
       pendingFlashRef.current = null;
     }
   }, []);
@@ -2265,6 +2298,7 @@ export function App(): JSX.Element {
           onDeleteGroup={(id) => void onDeleteGroup(id)}
           onDefineValue={(v) => void onDefineValueCfg(v)}
           onDeleteValue={(gid, val) => void onDeleteValue(gid, val)}
+          onReparentValue={(gid, val, parent) => void onReparentValue(gid, val, parent)}
           onSetPinned={(id, p) => void onSetPinned(id, p)}
           onReorderGroups={(ids) => void onReorderGroups(ids)}
           onReorderValues={(gid, vals) => void onReorderValues(gid, vals)}

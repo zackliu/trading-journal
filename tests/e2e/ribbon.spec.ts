@@ -15,8 +15,8 @@ test('the ribbon band is the same height on every tab', async () => {
   const { app, page } = await launchApp(tempDataDir());
   // A pinned group gives the Review tab real content (the worst case for growth).
   await store.defineGroup(page, { id: 'day-structure', label: 'Day Structure', pinned: true });
-  await store.defineValue(page, { groupId: 'day-structure', value: 'trd', label: 'TRD' });
-  await store.defineValue(page, { groupId: 'day-structure', value: 'bull', label: 'Bull Trend' });
+  await store.defineValue(page, { kind: 'string', groupId: 'day-structure', value: 'trd', label: 'TRD' });
+  await store.defineValue(page, { kind: 'string', groupId: 'day-structure', value: 'bull', label: 'Bull Trend' });
   await page.reload();
   await page.waitForLoadState('domcontentloaded');
   await page.getByTestId('ribbon-new').click(); // open a review so Review has content

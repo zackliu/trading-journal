@@ -1,6 +1,7 @@
 import type { Db } from '../db';
 import type { Annotation, AnnotationHit, Result, Tag } from '../../shared/domain';
 import { getResultDimensionType } from './resultDimensions';
+import { assertTaggableValue } from './vocabulary';
 
 interface AnnotationRow {
   id: string;
@@ -58,6 +59,7 @@ export function projectEntryAnnotations(db: Db, entryId: string, annotations: An
     );
 
     for (const tag of annotation.tags) {
+      assertTaggableValue(db, tag.group, tag.value);
       insTag.run(annotation.id, entryId, tag.group, tag.value);
     }
 
