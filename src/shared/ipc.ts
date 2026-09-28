@@ -24,6 +24,7 @@ import type {
   TagGroup,
   TagGroupView,
   TagValue,
+  TextSearchResult,
   ViewMatch,
   ViewQuery,
   WorkspaceState,
@@ -82,6 +83,7 @@ export interface IpcApi {
   setEntryDate(id: string, date: string): Promise<Entry>;
   queryAnnotationsByTag(tag: Tag): Promise<AnnotationHit[]>;
   queryEntriesByTag(tag: Tag): Promise<EntrySummary[]>;
+  searchText(query: string): Promise<TextSearchResult>;
   listGroups(): Promise<TagGroupView[]>;
   defineGroup(group: TagGroup): Promise<void>;
   deleteGroup(id: string): Promise<void>;
@@ -160,6 +162,7 @@ export const IpcChannel = {
   setEntryDate: 'store:set-entry-date',
   queryAnnotationsByTag: 'store:query-annotations-by-tag',
   queryEntriesByTag: 'store:query-entries-by-tag',
+  searchText: 'store:search-text',
   listGroups: 'vocab:list-groups',
   defineGroup: 'vocab:define-group',
   deleteGroup: 'vocab:delete-group',

@@ -151,10 +151,55 @@ export interface TextEditOperation {
   insertedGraphemes: string[];
 }
 
+/** Where a piece of editable text lives on a page: the Entry's title, or one text-box annotation. */
+export type TextSource = { kind: 'entry-title' } | { kind: 'annotation'; annotationId: string };
+
 export interface TextLinkSourceProjection {
-  source: { kind: 'entry-title' } | { kind: 'annotation'; annotationId: string };
+  source: TextSource;
   text: string;
   textLinks: TextLinkSpan[];
+}
+
+/**
+ * Ctrl+F text search (Slice 12). A literal, case-insensitive match over every page title and text-box
+ * annotation in the journal. Derived at query time from the stored canvas text — never persisted.
+ */
+export interface TextSearchSnippet {
+  /** Context before the first match (whitespace collapsed to single spaces). */
+  before: string;
+  match: string;
+  after: string;
+  /** True when `before` / `after` were cut short, so the UI shows an ellipsis. */
+  clippedStart: boolean;
+  clippedEnd: boolean;
+}
+
+export interface TextSearchHit {
+  source: TextSource;
+  /** Snippet around the first occurrence in this text. */
+  snippet: TextSearchSnippet;
+  /** Occurrences of the query inside this one text (a text box is one result, however many times it matches). */
+  matchCount: number;
+}
+
+export interface TextSearchEntryGroup {
+  entryId: string;
+  /** The Entry's structural `date` value (YYYY-MM-DD), when present. */
+  date?: string;
+  /** The page title (whitespace collapsed), shown as the group's heading even when it did not match. */
+  title?: string;
+  hits: TextSearchHit[];
+}
+
+export interface TextSearchResult {
+  query: string;
+  /** Pages newest-first (same order as the rail); within a page the title, then text boxes top→bottom, left→right. */
+  entries: TextSearchEntryGroup[];
+  /** Every matching text across the journal, including any beyond the returned cap. */
+  totalHits: number;
+  truncated: boolean;
+  /** Pages whose stored canvas could not be read for text; they are reported, never silently skipped. */
+  unreadableEntries: number;
 }
 
 export interface Annotation {

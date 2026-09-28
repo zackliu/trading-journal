@@ -1910,6 +1910,23 @@ export class CanvasController {
     this.flashObjects(this.taggableObjects().filter((o) => want.has(tjMeta(o).tjId as string)));
   }
 
+  /** Where an annotation currently sits on screen (client CSS px), or null when it is not on this page. */
+  annotationClientRect(id: string): DOMRect | null {
+    const obj = this.taggableObjects().find((o) => tjMeta(o).tjId === id);
+    if (!obj) return null;
+    obj.setCoords();
+    const r = obj.getBoundingRect();
+    const vt = this.canvas.viewportTransform;
+    const zoom = vt[0];
+    const element = this.canvas.getElement().getBoundingClientRect();
+    return new DOMRect(element.left + r.left * zoom + vt[4], element.top + r.top * zoom + vt[5], r.width * zoom, r.height * zoom);
+  }
+
+  /** How long one halo plays with the current appearance. */
+  highlightDurationMs(): number {
+    return highlightDurationMs(this.appearance.highlightStyle);
+  }
+
   /** Page annotations only (carry a tjId, not a strip stamp) — the highlight candidates. */
   private taggableObjects(): FabricObject[] {
     return this.canvas.getObjects().filter((o) => typeof tjMeta(o).tjId === 'string' && this.regionOf(o) !== 'strip');

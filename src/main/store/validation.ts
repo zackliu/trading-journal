@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { HIGHLIGHT_ACCENTS, HIGHLIGHT_STYLES } from '../../shared/appearance';
+import { MAX_TEXT_SEARCH_QUERY_LENGTH } from '../../shared/textSearch';
 
 // Boundary validation for the store IPC surface. The renderer is an untrusted
 // caller of the contract, so every payload is parsed here (a system boundary)
@@ -87,6 +88,7 @@ export const viewQuerySchema = z.object({
   results: z.array(resultPredicate),
 });
 export const savedViewNameSchema = z.string().min(1).max(200);
+export const textSearchQuerySchema = z.string().max(MAX_TEXT_SEARCH_QUERY_LENGTH);
 
 const realCalendarDate = dateValueSchema.refine((value) => {
   const [year, month, day] = value.split('-').map(Number);

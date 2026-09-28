@@ -34,11 +34,12 @@ function parseSpans(value: unknown, text: string): TextLinkSpan[] {
   return normalizeTextLinkSpans(spans, splitGraphemes(text).length);
 }
 
-export function extractTextLinkProjection(
-  canvasJson: string,
-  entryId: string,
-  annotationIds: ReadonlySet<string>,
-): TextLinkSourceProjection[] {
+/**
+ * Every `TextBoxAnnotation` object in a canvas document — the one definition of "the editable text on a
+ * page", shared by the text-link projection (which validates it strictly on every save) and Ctrl+F
+ * text search (which only reads it).
+ */
+export function collectCanvasTextBoxes(canvasJson: string): Array<Record<string, unknown>> {
   if (Buffer.byteLength(canvasJson, 'utf8') > MAX_CANVAS_BYTES) throw new Error('canvas JSON is too large');
   let root: unknown;
   try {
@@ -47,8 +48,7 @@ export function extractTextLinkProjection(
     throw new Error('canvas JSON is malformed');
   }
 
-  const projections: TextLinkSourceProjection[] = [];
-  const sourceKeys = new Set<string>();
+  const boxes: Array<Record<string, unknown>> = [];
   const pending: Array<{ value: unknown; depth: number }> = [{ value: root, depth: 0 }];
   let visited = 0;
   while (pending.length > 0) {
@@ -61,29 +61,40 @@ export function extractTextLinkProjection(
     }
     if (!current.value || typeof current.value !== 'object') continue;
     const object = current.value as Record<string, unknown>;
-    if (object.type === 'TextBoxAnnotation') {
-      if (typeof object.text !== 'string') throw new Error('text annotation is missing text');
-      const spans = parseSpans(object.tjTextLinks, object.text);
-      if (object.tjRole === 'title') {
-        const key = `entry-title:${entryId}`;
-        if (sourceKeys.has(key)) throw new Error('duplicate Entry title source');
-        sourceKeys.add(key);
-        projections.push({ source: { kind: 'entry-title' }, text: object.text, textLinks: spans });
-      } else if (typeof object.tjId === 'string' && object.tjId) {
-        if (!annotationIds.has(object.tjId)) throw new Error(`text-link source is not in this Entry: ${object.tjId}`);
-        const key = `annotation:${object.tjId}`;
-        if (sourceKeys.has(key)) throw new Error(`duplicate text-link source: ${object.tjId}`);
-        sourceKeys.add(key);
-        projections.push({
-          source: { kind: 'annotation', annotationId: object.tjId },
-          text: object.text,
-          textLinks: spans,
-        });
-      } else if (spans.length > 0) {
-        throw new Error('text-link source has no annotation id');
-      }
-    }
+    if (object.type === 'TextBoxAnnotation') boxes.push(object);
     for (const child of Object.values(object)) pending.push({ value: child, depth: current.depth + 1 });
+  }
+  return boxes;
+}
+
+export function extractTextLinkProjection(
+  canvasJson: string,
+  entryId: string,
+  annotationIds: ReadonlySet<string>,
+): TextLinkSourceProjection[] {
+  const projections: TextLinkSourceProjection[] = [];
+  const sourceKeys = new Set<string>();
+  for (const object of collectCanvasTextBoxes(canvasJson)) {
+    if (typeof object.text !== 'string') throw new Error('text annotation is missing text');
+    const spans = parseSpans(object.tjTextLinks, object.text);
+    if (object.tjRole === 'title') {
+      const key = `entry-title:${entryId}`;
+      if (sourceKeys.has(key)) throw new Error('duplicate Entry title source');
+      sourceKeys.add(key);
+      projections.push({ source: { kind: 'entry-title' }, text: object.text, textLinks: spans });
+    } else if (typeof object.tjId === 'string' && object.tjId) {
+      if (!annotationIds.has(object.tjId)) throw new Error(`text-link source is not in this Entry: ${object.tjId}`);
+      const key = `annotation:${object.tjId}`;
+      if (sourceKeys.has(key)) throw new Error(`duplicate text-link source: ${object.tjId}`);
+      sourceKeys.add(key);
+      projections.push({
+        source: { kind: 'annotation', annotationId: object.tjId },
+        text: object.text,
+        textLinks: spans,
+      });
+    } else if (spans.length > 0) {
+      throw new Error('text-link source has no annotation id');
+    }
   }
   return projections;
 }

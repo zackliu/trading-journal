@@ -6,6 +6,7 @@ import { getJournalId, openDatabase, stampAppVersion, type Db } from './db';
 import { detectImageMime, readImage, storeImage } from './ingest/imageStore';
 import { createEntry, deleteEntry, getEntry, listEntries, queryEntriesByTag, resolveInternalLink, setEntryDate, setEntryImage, setEntryTags, updateEntry, updateEntryCanvas } from './store/entryStore';
 import { queryAnnotationsByTag } from './store/annotationIndex';
+import { searchText } from './store/textSearch';
 import { defineGroup, defineValue, deleteGroup, deleteValue, listGroups, reorderGroups, reorderValues, reparentValue, setGroupPinned, restoreGroup, restoreValue, purgeGroup, purgeValue, listArchivedGroups } from './store/vocabulary';
 import { listResultDimensions, upsertResultDimension, distinctResultValues, listResultVocabulary, deleteResultDimension, defineResultValue, deleteResultValue, restoreResultDimension, restoreResultValue, listArchivedResults } from './store/resultDimensions';
 import { getStampLibrary, saveStampLibrary } from './store/stampStore';
@@ -47,6 +48,7 @@ import {
   tagGroupSchema,
   tagSchema,
   tagValueSchema,
+  textSearchQuerySchema,
   thumbnailSchema,
   viewQuerySchema,
   workspacePathSchema,
@@ -313,6 +315,9 @@ function registerIpc(): void {
   );
   ipcMain.handle(IpcChannel.queryEntriesByTag, (_event, raw: unknown) =>
     queryEntriesByTag(requireDb(), tagSchema.parse(raw)),
+  );
+  ipcMain.handle(IpcChannel.searchText, (_event, raw: unknown) =>
+    searchText(requireDb(), textSearchQuerySchema.parse(raw)),
   );
   ipcMain.handle(IpcChannel.listGroups, () => listGroups(requireDb()));
   ipcMain.handle(IpcChannel.defineGroup, (_event, raw: unknown) => {

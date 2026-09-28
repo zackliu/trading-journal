@@ -14,7 +14,7 @@
 ## 2. 实现原则
 
 1. 先做契约（TypeScript 类型 + SQLite schema），再做实现与 UI。UI 读写契约，不自造存储形态。
-2. **Entry Store 是 durable truth，Annotation-Tag Index 是派生投影**：annotation 及其 tag 从 Entry 派生并与之同步；所有 tag 查询与统计只读 Annotation-Tag Index 与 entry tags，**绝不扫描 canvas JSON**。
+2. **Entry Store 是 durable truth，Annotation-Tag Index 是派生投影**：annotation 及其 tag 从 Entry 派生并与之同步；所有 tag 查询与统计只读 Annotation-Tag Index 与 entry tags，**绝不扫描 canvas JSON**。Ctrl+F 文字搜索（Slice 12）不是 tag 查询：它按 Entry revision 读取 Entry Store 已保存的可编辑文字，不影响任何 tag / view / 统计结果。
 3. **一份 Entry、多视图、零复制**：视图 = 查询 + 渲染模式；绝不为某个分类或视图复制 artifact。
 4. **高亮是 render 期派生**：浏览某 tag 时，对带该 tag 的 annotation 做**短暂高亮**（不缩放视口、不持久淡化其余），从当前 tag 与 annotation bounds 算出，**不落库**。
 5. **app 提供机制，不预置目录**：group、group 内的 tag 值、可复用图章一律由用户自定义/设计；系统不内置默认集；`date` 是唯一结构性 group。文档里的任何具体名字都只是示例。
@@ -1738,3 +1738,97 @@ export interface TagGroupView {
 - Tier 3（测试）：全库 44 处既有 `store.defineValue`/`api.defineValue` 调用点补齐新必填的 `kind` 字段；`vocab-manage.spec.ts` 新增 12 个场景测试覆盖上面全部 9 类 scenario；`boot.spec.ts`、`tests/e2e/data-migration.spec.ts` 的 schema 版本断言由 v10 改 v11，golden-DB 迁移回归保持绿色。
 - **兼容性复查追加的修复**（后续 `检查兼容性` 请求发现）：`App.tsx` 的过滤 chip 标签查找、`ViewBuilder.tsx` 的谓词选择器、`StatsSampleDialog.tsx` 的样本范围选择器三处原来直接读 `group.values`（现为仅含根节点的树），导致嵌套级联值无法被选中/查不到标签——已改用 `flattenTagValueTree` 摊平整棵树（folder 一并列出，作为合法的粗粒度筛选谓词），嵌套值以面包屑显示。AI 只读边界 `readRepository.ts` 的 `tagUsageCounts` 原来做精确 `value = ?` 匹配，会把子值正被大量使用的 folder 误报成 0 用量——已改用 `resolveTagPredicateValues` 展开后再统计；`searchEntries`/`searchSamples`/`prepareSampleStudy` 因为已经走 `runViewQuery`，天然已兼容，未改动。**新增写路径守卫**：`entryStore.insertEntryTags` 与 `annotationIndex.projectEntryAnnotations` 原本对任意 `Tag` 一律写入、不校验——一个 folder id 一旦被写进 `entry_tags`/`annotation_tags`，会因为所有读路径都只展开 folder、从不字面匹配它自身，而变成永久查不到的"僵尸标签"（静默数据完整性问题）。新增 `vocabulary.assertTaggableValue(db, group, value)`，在两个写入点各校验一次：只有正查到 `kind==='folder'` 才拒绝，未注册的值一律放行（保持"注册表声明独立于使用"这一贯例不变）；新增 e2e 场景验证该守卫，并保留一条未声明值直接使用不受影响的对照断言。
 - 全库门禁验证：`npm run typecheck`（node+web+test）/`npm run lint`/`npm run test:unit`（63/63，7 文件）/`npx playwright test`（全量 153 项：152 绿 + 1 项 `ai-access.spec.ts` 的网络 `fetch` 端口计时类偶发失败，单独重跑通过，与本 slice 改动无关）。
+
+## 15. Slice 12：Ctrl+F 文字搜索 —— 右侧浮动搜索卡片
+
+目标：用户记得"我在某张复盘的文本框里写过某句话"，却不记得它属于哪个分类、哪一天。按 Ctrl+F，在右侧浮出的卡片里输入几个字，立刻看到全部复盘里哪些标题 / 文本框包含它、各自的前后文；点一条就切到那张复盘，命中的文本框用既有的浏览高亮短暂发光。搜索是分类之外的第二条找回路径，不是 tag 查询，也不产生任何持久数据。
+
+### 用户动作流程与直觉逻辑
+
+用户正在画布上看一张复盘，突然想起上周某张图里写过"second leg"。他按 **Ctrl+F**（或点 Ribbon 右上角常驻的 **Search** 按钮，它同时提示了快捷键）：一张卡片从右边轻轻滑入，盖在画布右上方，画布本身**不缩放、不挪动**——他的注意力没有被打断，光标已经在输入框里。如果他当时正在编辑某个文本框，那段文字先被提交保存，所以刚打的字也搜得到。
+
+他敲 `second`。卡片不等回车，停顿约 0.1 秒就把结果换成新的：顶部一行"3 matches in 2 reviews"，下面按复盘分组——每组头是那张复盘的小缩略图、日期和标题，组内每一条命中是一段单行上下文，命中的词用淡黄底标出（如 `…failed breakout, then the **second** leg`），文字里的换行已经压成空格，读起来就是一句话。一个文本框无论命中几次都只是一条（右侧标 `×2`），因为它对应画布上的一个对象。上一轮结果在新结果到来前保持显示、只是变淡，列表不会闪空。**只输入永远不会翻页**：还没选定就把画布切来切去，会让他失去原本在看的那张图。
+
+他扫一眼上下文，判断第二条才是要找的那段，点它：左边立即切到那张复盘，那个文本框按用户在 Appearance 里选的高亮样式短暂发光——和按 tag 浏览打开复盘时是同一个效果，他不用学第二种"指认"语言。卡片留在原地，第二条亮起为当前项，头部显示 `2 / 3`，键盘焦点回到输入框——点完之后按 Enter 就从刚打开的这一条继续往下，而不是重复刚才那条。如果那个文本框恰好在卡片下面，卡片会在发光期间变成几乎透明的幽灵，发光结束再恢复——找到的东西不会被找东西的工具挡住。他也可以不碰鼠标：`Enter` / `↓` 打开下一条，`Shift+Enter` / `↑` 打开上一条，到头绕回；这和浏览器、编辑器里的查找习惯一致。点组头会打开那张复盘但不指认具体对象；标题命中（标 `TITLE`）同样只打开页面，因为标题是页面结构，不是 annotation。
+
+结果覆盖**整个 journal**，不受左栏当前 pivot / filter 限制——Ctrl+F 的直觉就是"在所有东西里找"；打开的复盘若不在当前左栏里，就和点内部链接跳过去一样，左栏没有高亮的缩略图。
+
+看完了，他按 `Esc`（焦点在卡片里，或刚点过画布、焦点不在任何输入框上时都有效），卡片淡出，焦点回到页面。正在编辑文本框、或有菜单 / 对话框开着时，`Esc` 仍先属于它们。点卡片外、在画布上编辑都**不会**关闭卡片——它是一件工作中的工具，不是一次性弹层；他边改边看，每次自动保存后打开着的结果会自己刷新。下次再按 Ctrl+F，上次的词还在且已全选，直接打字就替换，按 Enter 就接着找。Ribbon 上的 Search 按钮是这张卡片的可见开关：开着时它呈按下态，再点一下收起。对话框打开时 Ctrl+F 不响应，避免在被遮住的界面下面开出东西。
+
+### 契约
+
+```ts
+// shared/domain.ts
+export type TextSource = { kind: 'entry-title' } | { kind: 'annotation'; annotationId: string };
+
+export interface TextSearchSnippet {
+  before: string;          // 首个命中前的上下文（空白压成单个空格）
+  match: string;
+  after: string;
+  clippedStart: boolean;   // 被截断时 UI 显示省略号
+  clippedEnd: boolean;
+}
+
+export interface TextSearchHit {
+  source: TextSource;
+  snippet: TextSearchSnippet;
+  matchCount: number;      // 同一段文字里的命中次数；一个文本框只是一条结果
+}
+
+export interface TextSearchEntryGroup {
+  entryId: string;
+  date?: string;           // 结构性 date
+  title?: string;          // 组头显示的标题（未命中也显示）
+  hits: TextSearchHit[];
+}
+
+export interface TextSearchResult {
+  query: string;           // 规范化后的查询
+  entries: TextSearchEntryGroup[];
+  totalHits: number;       // 含超出上限未返回的命中
+  truncated: boolean;
+  unreadableEntries: number; // 存储的 canvas 读不出文字的页数：明确报告，不静默跳过
+}
+
+// shared/ipc.ts
+searchText(query: string): Promise<TextSearchResult>;   // 'store:search-text'
+```
+
+- **匹配语义**（纯函数 `shared/textSearch.ts`）：查询去首尾空白、空白压成单空格，空查询即"不搜索"；字面匹配（正则元字符无特殊含义）、Unicode 不分大小写；查询中的一段空白可匹配文字里任意一段空白（含换行）。上下文按 code point 截取（前 32 / 后 72），绝不切断 surrogate pair。
+- **搜索范围**：每个 Entry 的结构性标题与所有带 `tjId` 的 `TextBoxAnnotation`。"页面上有哪些可编辑文字"只有一个定义——`textLinks.ts` 的 `collectCanvasTextBoxes`，文字超链接投影与搜索共用它。框、线、箭头等不带文字的 annotation 不参与；tag 值、result 值是分类与统计，不是文字，也不参与。
+- **排序**：复盘按左栏同一口径（结构性 `date` 新→旧，同日按创建时间新→旧）；组内标题在前，文本框按阅读顺序（上→下、左→右，取 annotation index 的 bounds）。
+- **上限**：一次最多返回 200 条命中，`totalHits` 仍报告全部，UI 提示"showing the first 200 — refine to narrow"。查询长度在 IPC 边界上限 200。
+- **不建持久索引**：main 进程 `store/textSearch.ts` 在内存里按 journal（`WeakMap<Db, …>`）保存每个 Entry 已提取的文字，键是该 Entry 的 `updated_at` revision（与 AI 证据绑定的是同一 revision）。每次搜索先读一次 `SELECT id, updated_at FROM entries`，只重新解析 revision 变了的 Entry、丢弃已删除的 Entry；所有 Entry 写路径本来就更新 `updated_at`，因此没有需要记得调用的失效钩子，切换 journal 自然得到新的 memo。零 schema、零 migration、零 canvas 格式变化，golden-DB 契约不受影响。每次保存都会校验 canvas，但在该校验出现之前最后写入的旧页可能超出解析上限；这样的页照常能在画布打开，搜索把它按 revision 记为"不可读"、继续搜其余页面，并在结果摘要里写明"N reviews could not be searched"，一页坏数据不会让整个 journal 的搜索失败。
+- **高亮**：点命中复用 `flashAnnotationHighlight([annotationId])`，是 render 期派生、不落库的同一个高亮；跨页时通过既有的 pending-flash 通道在页面加载完成后播放（搜索来源的 pending flash 不绑定左栏上下文，因此左栏变化不会吞掉它）。卡片是否"让路"由命中对象当前的屏幕 bounds 与卡片矩形是否相交决定，持续时间等于当前高亮样式的时长。
+
+### 边界与明确不做
+
+- 属于 **Entry Store**（文字读取）+ **Render/view 层**（卡片、导航、高亮）；不进入 Annotation-Tag Index、Tag & query 引擎、SavedView 或统计，也不向 AI Access 增加全文搜索能力（Slice 9 的"不提供任意全文搜索"不变）。
+- 不做 FTS / 倒排索引 / 模糊匹配 / 拼音或全半角折叠 / 正则 / 替换；不搜 stamp 库（它是调色板，不是复盘内容）；不在输入时自动跳转；不缩放或平移视口去"对准"命中（与浏览高亮的"不缩放视口"一致）。
+
+### Scenario-based tests
+
+`scenario: text search finds titles and text boxes across reviews, newest first, with context, and tracks every edit`（`tests/e2e/search.spec.ts`，契约层）
+
+- 两张复盘：旧的一张有标题与两个文本框（其一跨行），新的一张有文本框和一个 tag 值恰好也叫该词的矩形。搜索 `  BETA ` → 规范化为 `BETA`，2 条命中，新复盘在前；矩形不出现（tag 不是文字）；片段上下文把换行读成空格。
+- `breakout, then` 跨换行命中；`opening` 命中标题（`entry-title`）；组内按阅读顺序；空查询无结果；超长查询在边界被拒。
+- 搜索不改变任何 Entry 的 `updatedAt`；改写某页文字后旧词立即搜不到、新词立即搜到；删除复盘后不留残影。
+
+`scenario: Ctrl+F opens a floating search whose results open their page and flash the matched text box`（UI 层）
+
+- Ctrl+F 出卡片且输入框获焦；输入后出现分组、上下文、`<mark>`，且画布未切换；Enter 打开第一条；点另一页的命中切页，并通过采样画布像素证明高亮只出现在命中文本框周围、邻近文本框没有，结束后不留痕；同页再点重放高亮；点击后焦点回到输入框，Enter 从该条继续并在尾部绕回。
+- 标题命中只打开页面；卡片下方的命中让卡片进入 `is-yielding` 并在高亮结束后恢复；Esc 关闭，再按 Ctrl+F 恢复上次查询且全选；Ribbon 按钮切换开关并反映按下态；对话框打开时 Ctrl+F 不开卡片。
+
+`scenario: an open search re-runs as the open page is edited`
+
+- 卡片开着时在画布上删掉命中的文本框，自动保存后结果变为"No text matches"；此时焦点在页面上，Esc 仍关闭卡片。
+
+另有 `tests/unit/textSearch.test.ts` 覆盖匹配语义纯函数（空查询、大小写与计数、字面匹配、空白等价、CJK 单字、上下文截断与 surrogate pair）。
+
+**实现状态（已落地）**
+
+- 契约：`shared/domain.ts` 新增 `TextSource` 与 `TextSearch*` 类型（`TextLinkSourceProjection.source` 复用 `TextSource`）；纯函数 `shared/textSearch.ts`；IPC `searchText` / `store:search-text`，边界 zod `textSearchQuerySchema`（≤200）。
+- main：`textLinks.ts` 抽出 `collectCanvasTextBoxes`（`extractTextLinkProjection` 在其上做原有全部校验，行为不变）；`store/textSearch.ts` 实现 revision-keyed 内存 memo 与排序 / 上限。
+- renderer：`shell/SearchPanel.tsx`（防抖 110ms、过期请求丢弃、旧结果变淡不闪空、键盘导航、组头 / 命中 / 标题三种激活）；`App.tsx` 接 Ctrl+F、Esc（焦点不在字段且无弹层时）、打开前提交并保存正在编辑的文字、`contentRevision`（每次 canvas 保存成功后递增）与 `queryRevision` 共同驱动结果刷新、跨页 pending flash（`contextKey: null` 表示与左栏无关）、卡片让路；`canvasController` 新增 `annotationClientRect` / `highlightDurationMs`；Ribbon 标签行右侧新增 Search 开关按钮；`overlays.ts` 新增 `anyOverlayOpen`。
+- 顺带修正与本功能紧耦合的一处：全局 `paste` 处理器过去不看事件目标，焦点在应用输入框（如搜索框）里粘贴时会被劫持进画布上选中的文本框；现在应用的文字输入框（text / search 等类型、textarea、contenteditable）内的粘贴交给该输入框本身，Fabric 的隐藏 textarea、滑块与取色器保持原有的"贴到画布"行为。
+- 验证：`npm run typecheck`、`npm run lint`、`npm run test:unit`（70/70）与全量 `npx playwright test`（157/157，含新增 `search.spec.ts` 3 项）全绿。

@@ -132,6 +132,7 @@ TextLinkSpan = { start, end, target }    显示文字只来自所属文字对象
 - **大图**：点某张缩略图，右侧放大成完整图（像现在 PPT 主区）。
 - **高亮**：若该 tag 贴在某些 annotation 上，打开大图时对这些 annotation 做**短暂高亮**，让人一眼知道"这个元素关于这个 tag"。不缩放视口、不持久淡化其余。
 - **Daily Review** 只是"浏览 `date` 这个结构性 group、按时间排"的一个实例，不是独立特例。
+- **文字搜索（Ctrl+F）** 是分类之外的另一条找回路径：对全部 Entry 的标题与文本框 annotation 做字面、不分大小写的文字匹配，结果带前后文供判断；选中一条命中就打开那份 Entry，并对命中的文本框做与浏览同一种短暂高亮。它搜的是文字，不是 tag，不改变分类，也不产生任何存储。
 
 "浏览某 tag 时指认对应元素"——因为 annotation 自带 bounds，高亮直接用它的 bounds。**高亮是 render 期派生、非破坏性、不产生第二份存储、不落库。**
 
@@ -148,6 +149,7 @@ TextLinkSpan = { start, end, target }    显示文字只来自所属文字对象
 - **内部引用 = 稳定目标地址 + 文字超链接**：Entry / annotation 只提供 immutable-id 地址，链接语义挂在文字字符区间上；没有 annotation-to-annotation 的对象级边。
 - **结果 = annotation 上可选的 typed `result`**：多维、每维 string 或 number、维度用户预定义；**只用于统计、不进浏览导航**，与 tag 是两套东西，绝不做成 `outcome` group、也绝不融进某个 tag 值。
 - **绝不复制 artifact 来满足某个视图**：视图 = 查询 + 渲染模式。
+- **文字搜索在查询期派生，不建持久全文索引**：搜索直接读取 Entry 已保存的可编辑文字（标题与文本框），只在内存里按 Entry revision 记住已读过的文字；不新增表、不改 schema、不进 Annotation-Tag Index，也不参与 tag 查询、视图或统计。
 - **app 提供机制，不预置目录**：group、group 内的 tag 值、可复用图章一律由用户自定义/自己设计，系统不内置一套预先设计好的默认集；`date` 是唯一结构性 group。文档里出现的任何具体名字都只是示例。
 - **AI 对 journal 永久只有只读能力**：AI Access 是默认关闭、由用户显式开启的第一方 extension。用户点 Start 就表示把当前 journal 的结构化数据、可读文字和视觉证据完整授权给本机连接的兼容 agent；不再设计逐 agent / 逐数据类型权限。它不提供 create / update / delete / tag / save、任意 SQL、journal 文件路径或自动回写；外部 agent 的回答与建议也不成为 journal 数据。
 - **图片导出仍然只是读取**：MCP 可返回原图 / crop / progressive-reveal frame 的 revision-bound bytes、resource、checksum 与建议文件名，但绝不接收目标路径，也不创建 / 覆盖 / 删除任何文件。若用户的 agent 自身具有 repo / workspace 文件工具，它可把这些 bytes 保存到用户指定的研究目录；该写入发生在 agent 自己的工具边界内，Trading Journal 不知道目标目录。没有文件能力的 client 仍可查看图片，但不能承诺落盘。

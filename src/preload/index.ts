@@ -52,6 +52,7 @@ const api: IpcApi = {
   setEntryDate: (id, date) => ipcRenderer.invoke(IpcChannel.setEntryDate, id, date),
   queryAnnotationsByTag: (tag) => ipcRenderer.invoke(IpcChannel.queryAnnotationsByTag, tag),
   queryEntriesByTag: (tag) => ipcRenderer.invoke(IpcChannel.queryEntriesByTag, tag),
+  searchText: (query) => ipcRenderer.invoke(IpcChannel.searchText, query),
   listGroups: () => ipcRenderer.invoke(IpcChannel.listGroups),
   defineGroup: (group) => ipcRenderer.invoke(IpcChannel.defineGroup, group),
   deleteGroup: (id) => ipcRenderer.invoke(IpcChannel.deleteGroup, id),

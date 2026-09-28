@@ -22,6 +22,7 @@ import type {
   TagGroup,
   TagGroupView,
   TagValue,
+  TextSearchResult,
   ViewMatch,
   ViewQuery,
   WorkspaceState,
@@ -178,6 +179,9 @@ export const store = {
 
   queryEntriesByTag: (page: Page, tag: Tag): Promise<EntrySummary[]> =>
     page.evaluate((t) => (globalThis as unknown as WindowWithApi).api.queryEntriesByTag(t), tag),
+
+  searchText: (page: Page, query: string): Promise<TextSearchResult> =>
+    page.evaluate((q) => (globalThis as unknown as WindowWithApi).api.searchText(q), query),
 
   setEntryTags: (page: Page, id: string, tags: Tag[]): Promise<Entry> =>
     page.evaluate((a) => (globalThis as unknown as WindowWithApi).api.setEntryTags(a.id, a.tags), { id, tags }),

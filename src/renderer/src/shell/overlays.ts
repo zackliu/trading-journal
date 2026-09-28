@@ -55,3 +55,8 @@ export function useOverlay(escape: () => void, options: { active?: boolean; bloc
 export function blockingOverlayOpen(): boolean {
   return stack.some((overlay) => overlay.blocking);
 }
+
+/** True while any overlay (dialog, menu, popover) is open — it owns Escape before anything else. */
+export function anyOverlayOpen(): boolean {
+  return stack.length > 0;
+}

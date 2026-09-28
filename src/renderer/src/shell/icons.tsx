@@ -43,6 +43,10 @@ export type IconName =
   | 'folder'
   | 'layers'
   | 'chevronright'
+  | 'chevronup'
+  | 'chevrondown'
+  | 'search'
+  | 'close'
   | 'check';
 
 const PATHS: Record<IconName, string> = {
@@ -90,6 +94,10 @@ const PATHS: Record<IconName, string> = {
   folder: 'M3 7a1 1 0 011-1h5l2 2h9a1 1 0 011 1v9a1 1 0 01-1 1H4a1 1 0 01-1-1z',
   layers: 'M12 4L3 9l9 5 9-5zM5 13l7 4 7-4M5 17l7 4 7-4',
   chevronright: 'M9 5l7 7-7 7',
+  chevronup: 'M6 15l6-6 6 6',
+  chevrondown: 'M6 9l6 6 6-6',
+  search: 'M10.5 17a6.5 6.5 0 100-13 6.5 6.5 0 000 13zM20 20l-4.8-4.8',
+  close: 'M6 6l12 12M18 6L6 18',
   check: 'M5 12l4 4L19 6',
 };
 

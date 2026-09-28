@@ -53,7 +53,7 @@ import { SettingsDialog } from './shell/SettingsDialog';
 import { ResultSettingsDialog } from './shell/ResultSettingsDialog';
 import { GeneralSettingsDialog } from './shell/GeneralSettingsDialog';
 import { LayersDialog } from './shell/LayersDialog';
-import { blockingOverlayOpen } from './shell/overlays';
+import { anyOverlayOpen, blockingOverlayOpen } from './shell/overlays';
 import { SetupGate } from './shell/SetupGate';
 import { ViewBuilder } from './shell/ViewBuilder';
 import { StatusBar } from './shell/StatusBar';
@@ -61,6 +61,7 @@ import { StatsPanel } from './shell/StatsPanel';
 import { StatsSampleDialog } from './shell/StatsSampleDialog';
 import { Thumbnails } from './shell/Thumbnails';
 import { LinkDialog } from './shell/LinkDialog';
+import { SearchPanel, type SearchTarget } from './shell/SearchPanel';
 
 type Health = 'ok' | 'pending' | 'error';
 type Menu = { x: number; y: number; items: MenuItem[] };
@@ -110,6 +111,16 @@ interface RailSnapshot {
 }
 type FlashReq = { tags: Tag[] } | { annIds: string[] };
 type SaveOutcome = 'saved' | 'skipped' | 'failed';
+/** Matches the `.search-panel.is-leaving` exit animation. */
+const SEARCH_LEAVE_MS = 130;
+const TEXT_INPUT_TYPES = new Set(['', 'text', 'search', 'number', 'email', 'url', 'tel', 'password']);
+
+/** An app text-entry field (search box, dialog input) — never Fabric's hidden textarea, a slider or a colour well. */
+function isAppTextField(element: HTMLElement): boolean {
+  if (element.isContentEditable) return true;
+  if (element instanceof HTMLTextAreaElement) return element.dataset.fabric !== 'textarea';
+  return element instanceof HTMLInputElement && TEXT_INPUT_TYPES.has(element.type);
+}
 
 /** Resolve a browse tag to the set of tags actually stored on annotations/entries: a plain string
  *  tag resolves to itself; a folder tag resolves to every string descendant in its subtree (the
@@ -129,7 +140,8 @@ interface LinkDialogState {
 }
 interface PendingFlash {
   entryId: string;
-  contextKey: string;
+  /** The rail context a browse flash belongs to; null for a search flash, which is independent of the rail. */
+  contextKey: string | null;
   requestId: number;
   req: FlashReq;
 }
@@ -339,6 +351,13 @@ export function App(): JSX.Element {
   const [stampLocked, setStampLocked] = useState(true);
   const [canvasLayers, setCanvasLayers] = useState<CanvasLayer[]>([]);
   const [editorRevision, setEditorRevision] = useState(0);
+  const [searchMounted, setSearchMounted] = useState(false);
+  const [searchLeaving, setSearchLeaving] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchFocusSignal, setSearchFocusSignal] = useState(0);
+  const [contentRevision, setContentRevision] = useState(0);
+  const [searchYielding, setSearchYielding] = useState(false);
+  const searchYieldTimerRef = useRef(0);
   const controllerRef = useRef<CanvasController | null>(null);
   const pendingSelectRef = useRef<string | null>(null);
   const styleRef = useRef(style);
@@ -684,6 +703,7 @@ export function App(): JSX.Element {
           if (queryIndexChanged) setQueryMutationCount((count) => count + 1);
           setEntries((prev) => prev.map((e) => (e.id === id ? { ...e, thumbnail } : e)));
           await window.api.updateEntryCanvas(id, pageJson, annotations, thumbnail);
+          setContentRevision((revision) => revision + 1);
           if (queryIndexChanged) {
             queryProjectionRef.current = nextQueryProjection;
             setQueryRevision((revision) => revision + 1);
@@ -932,8 +952,10 @@ export function App(): JSX.Element {
       occurrence: BrowseOccurrence | null = null,
       stillCurrent?: () => boolean,
     ): Promise<boolean> => {
-      if (!occurrence && !stillCurrent) activationRequestRef.current += 1;
-      if (!occurrence) pendingFlashRef.current = null;
+      if (!occurrence && !stillCurrent) {
+        activationRequestRef.current += 1;
+        pendingFlashRef.current = null;
+      }
       if (nextId === selectedEntryIdRef.current) {
         if (stillCurrent && !stillCurrent()) return false;
         setSelectedOccurrence(occurrence);
@@ -1187,7 +1209,7 @@ export function App(): JSX.Element {
   );
 
   useEffect(() => {
-    pendingFlashRef.current = null;
+    if (pendingFlashRef.current?.contextKey !== null) pendingFlashRef.current = null;
   }, [railContextKey]);
 
   // Close / reload safety net: Fabric never commits an in-progress text edit on focus loss, so flush it
@@ -1337,6 +1359,10 @@ export function App(): JSX.Element {
   useEffect(() => {
     const onPaste = (event: ClipboardEvent): void => {
       const controller = controllerRef.current;
+      // A paste into an app text field (the search box, a dialog input) is that field's own native paste.
+      // Fabric's hidden textarea is the one text field that belongs to the canvas.
+      const target = event.target;
+      if (target instanceof HTMLElement && isAppTextField(target)) return;
       // A text box is the paste target → the paste is TEXT that adopts the box's own colour / size,
       // never an image. While the box is being edited, Fabric's hidden textarea inserts the clipboard
       // text natively (plain, since per-character style copy is disabled) — we only must not hijack it
@@ -1536,6 +1562,108 @@ export function App(): JSX.Element {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [openTextLinkDialog]);
+
+  // ---- Ctrl+F search panel ----
+  // Opening search is leaving the canvas to look elsewhere: commit any in-progress text edit and flush
+  // it, so what the user just typed on this page is searchable too.
+  const openSearch = useCallback(() => {
+    const controller = controllerRef.current;
+    if (controller && loadedEntryIdRef.current === selectedEntryIdRef.current) {
+      controller.commitTextEditing();
+      if (controller.isDirty()) void saveNow();
+    }
+    setSearchMounted(true);
+    setSearchLeaving(false);
+    setSearchFocusSignal((signal) => signal + 1);
+  }, [saveNow]);
+
+  const closeSearch = useCallback(() => {
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && focused.closest('[data-testid="search-panel"]')) focused.blur();
+    window.clearTimeout(searchYieldTimerRef.current);
+    setSearchYielding(false);
+    setSearchLeaving(true);
+  }, []);
+
+  useEffect(() => {
+    if (!searchLeaving) return;
+    const timer = window.setTimeout(() => {
+      setSearchMounted(false);
+      setSearchLeaving(false);
+    }, SEARCH_LEAVE_MS);
+    return () => window.clearTimeout(timer);
+  }, [searchLeaving]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if (blockingOverlayOpen()) return;
+      if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || event.key.toLowerCase() !== 'f') return;
+      event.preventDefault();
+      openSearch();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [openSearch]);
+
+  // Esc inside the panel closes it (handled by the panel). Esc with nothing focused — e.g. after clicking
+  // the page to look at a hit — closes it too; a focused field (a text box being edited, a dialog input)
+  // or an open menu keeps its own Escape.
+  useEffect(() => {
+    if (!searchMounted || searchLeaving) return;
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape' || event.defaultPrevented || anyOverlayOpen()) return;
+      const focused = document.activeElement;
+      if (focused && focused !== document.body) return;
+      closeSearch();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [closeSearch, searchLeaving, searchMounted]);
+
+  // Picking a result opens its page (from anywhere — search is not scoped by the rail) and replays the
+  // browse highlight on the matched text box. A title hit just opens the page: the title is page
+  // chrome, not an annotation, so there is nothing to halo.
+  // When the matched box sits under the floating panel, the panel turns see-through for exactly as
+  // long as the halo plays, so the found text is never hidden by the tool that found it.
+  const flashSearchHit = useCallback((annotationId: string) => {
+    const controller = controllerRef.current;
+    if (!controller) return;
+    controller.flashAnnotationHighlight([annotationId]);
+    const target = controller.annotationClientRect(annotationId);
+    const panel = document.querySelector('[data-testid="search-panel"]')?.getBoundingClientRect();
+    if (!target || !panel) return;
+    const overlaps =
+      target.left < panel.right && target.right > panel.left && target.top < panel.bottom && target.bottom > panel.top;
+    window.clearTimeout(searchYieldTimerRef.current);
+    setSearchYielding(overlaps);
+    if (overlaps) {
+      searchYieldTimerRef.current = window.setTimeout(() => setSearchYielding(false), controller.highlightDurationMs());
+    }
+  }, []);
+
+  const activateSearchTarget = useCallback(
+    async (target: SearchTarget): Promise<void> => {
+      if (statsWorkspace) changeActiveTab('Home');
+      const stillCurrent = beginNavigationIntent();
+      const requestId = activationRequestRef.current;
+      const req: FlashReq | null = target.annotationId ? { annIds: [target.annotationId] } : null;
+      if (target.entryId === selectedEntryIdRef.current && loadedEntryIdRef.current === target.entryId) {
+        if (target.annotationId) flashSearchHit(target.annotationId);
+        return;
+      }
+      pendingFlashRef.current = req ? { entryId: target.entryId, contextKey: null, requestId, req } : null;
+      const switched = await switchTo(target.entryId, null, stillCurrent);
+      if (!switched || !stillCurrent()) {
+        if (pendingFlashRef.current?.requestId === requestId) pendingFlashRef.current = null;
+        return;
+      }
+      if (target.annotationId && loadedEntryIdRef.current === target.entryId) {
+        flashSearchHit(target.annotationId);
+        if (pendingFlashRef.current?.requestId === requestId) pendingFlashRef.current = null;
+      }
+    },
+    [beginNavigationIntent, changeActiveTab, flashSearchHit, statsWorkspace, switchTo],
+  );
 
   const onReady = useCallback((controller: CanvasController) => {
     controllerRef.current = controller;
@@ -1959,14 +2087,15 @@ export function App(): JSX.Element {
     if (
       pendingFlash &&
       pendingFlash.entryId === entryId &&
-      pendingFlash.contextKey === railContextKeyRef.current &&
+      (pendingFlash.contextKey === null || pendingFlash.contextKey === railContextKeyRef.current) &&
       pendingFlash.requestId === activationRequestRef.current
     ) {
-      if ('annIds' in pendingFlash.req) controllerRef.current?.flashAnnotationHighlight(pendingFlash.req.annIds);
+      if (pendingFlash.contextKey === null && 'annIds' in pendingFlash.req) flashSearchHit(pendingFlash.req.annIds[0]);
+      else if ('annIds' in pendingFlash.req) controllerRef.current?.flashAnnotationHighlight(pendingFlash.req.annIds);
       else controllerRef.current?.flashTagsHighlight(pendingFlash.req.tags);
       pendingFlashRef.current = null;
     }
-  }, []);
+  }, [flashSearchHit]);
 
   // The open review failed to load. Drop the controller so its cleared canvas can never be auto-saved
   // over the review's real data, and surface a notice (the editor is replaced by a load-error panel).
@@ -2074,6 +2203,8 @@ export function App(): JSX.Element {
         }}
         onOpenResultSettings={() => setShowResultSettings(true)}
         onOpenGeneral={() => setShowGeneral(true)}
+        searchOpen={searchMounted && !searchLeaving}
+        onToggleSearch={() => (searchMounted && !searchLeaving ? closeSearch() : openSearch())}
         resultDimensions={dimensions}
         onSetAnnotationResult={onSetAnnotationResult}
         savedViews={savedViews}
@@ -2263,6 +2394,20 @@ export function App(): JSX.Element {
             onReviewExamples={(segment, cohortValue) => void openStatsExamples(segment, cohortValue)}
           />
         </div>
+      ) : null}
+      {searchMounted ? (
+        <SearchPanel
+          query={searchQuery}
+          onQueryChange={setSearchQuery}
+          focusSignal={searchFocusSignal}
+          leaving={searchLeaving}
+          yielding={searchYielding}
+          onClose={closeSearch}
+          dataRevision={`${queryRevision}:${contentRevision}`}
+          entries={entries}
+          openEntryId={selectedEntryId}
+          onActivate={(target) => void activateSearchTarget(target)}
+        />
       ) : null}
       </div>
 

@@ -59,6 +59,9 @@ interface RibbonProps {
   onSetStampTargetLayer: (layerId: string) => void;
   onOpenResultSettings: () => void;
   onOpenGeneral: () => void;
+  /** The Ctrl+F search panel is showing. */
+  searchOpen: boolean;
+  onToggleSearch: () => void;
   resultDimensions: ResultDimensionView[];
   onSetAnnotationResult: (dimensionId: string, value: string | number | null) => void;
   savedViews: SavedView[];
@@ -171,6 +174,18 @@ export function Ribbon(props: RibbonProps): JSX.Element {
             {tab}
           </button>
         ))}
+        <button
+          type="button"
+          className={`ribbon__search${props.searchOpen ? ' is-active' : ''}`}
+          data-testid="ribbon-search"
+          title="Search text in all reviews (Ctrl+F)"
+          aria-pressed={props.searchOpen}
+          onClick={props.onToggleSearch}
+        >
+          <Icon name="search" />
+          <span>Search</span>
+          <kbd>Ctrl+F</kbd>
+        </button>
       </div>
 
       <div className="ribbon__band">
