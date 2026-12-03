@@ -47,7 +47,8 @@ export type IconName =
   | 'chevrondown'
   | 'search'
   | 'close'
-  | 'check';
+  | 'check'
+  | 'eyedropper';
 
 const PATHS: Record<IconName, string> = {
   select: 'M5 3l5 15 2.2-6.3L18.5 9.5z',
@@ -99,6 +100,7 @@ const PATHS: Record<IconName, string> = {
   search: 'M10.5 17a6.5 6.5 0 100-13 6.5 6.5 0 000 13zM20 20l-4.8-4.8',
   close: 'M6 6l12 12M18 6L6 18',
   check: 'M5 12l4 4L19 6',
+  eyedropper: 'M13 6l5 5M14.5 7.5l2.8-2.8a2.05 2.05 0 012.9 2.9l-2.8 2.8M15.5 9.5L7 18l-2.5.5.5-2.5 8.5-8.5',
 };
 
 export function Icon({ name }: { name: IconName }): JSX.Element {

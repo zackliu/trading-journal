@@ -11,6 +11,7 @@ import {
   type FabricObject,
   type TPointerEvent,
   type TPointerEventInfo,
+  type Transform,
 } from 'fabric';
 import {
   DEFAULT_APPEARANCE,
@@ -46,6 +47,7 @@ import {
   isTitle,
   attachMmControls,
   measuredMoveContainsPoint,
+  mmAnchorScene,
   reattachControls,
   segmentContainsPoint,
   setMmFromAnchors,
@@ -53,6 +55,7 @@ import {
   tjMeta,
 } from './annotations';
 import { highlightDurationMs, paintHighlight } from './highlight';
+import { CandleMagnet, type MagnetMode } from './candleMagnet';
 
 export type Tool = 'select' | 'rect' | 'line' | 'arrow' | 'hline' | 'mm' | 'text' | 'draw';
 export type DashStyle = 'solid' | 'dashed' | 'dotted';
@@ -156,6 +159,25 @@ function clamp(v: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, v));
 }
 
+/** How each drawing tool latches to candles while Alt is held; text and freehand never do. */
+const TOOL_MAGNET: Partial<Record<Tool, MagnetMode>> = { line: 'xy', arrow: 'xy', mm: 'xy', hline: 'y', rect: 'y' };
+const RECT_EDGE_HANDLES = new Set(['tl', 'tr', 'bl', 'br', 'mt', 'mb']);
+
+function isRectAnnotation(obj: FabricObject): boolean {
+  return obj instanceof Rect && isAnnotation(obj);
+}
+
+/** The magnet mode for dragging this handle, or null when the gesture is not a magnet edit. */
+function editMagnetMode(transform: Transform): MagnetMode | null {
+  const { target, corner } = transform;
+  if (target.group) return null;
+  if (target instanceof MeasuredMove) return corner === 'a' || corner === 'b' ? 'xy' : null;
+  if (target instanceof Polyline) return /^p\d+$/.test(corner) ? 'xy' : null;
+  // An axis-aligned rectangle's top / bottom edge; a rotated one has no horizontal edge to latch.
+  if (isRectAnnotation(target) && !target.angle) return RECT_EDGE_HANDLES.has(corner) ? 'y' : null;
+  return null;
+}
+
 /** Live state of a locked-palette drag-out: a translucent copy tracks the cursor; the source never moves. */
 interface GhostDrag {
   source: FabricObject; // the pinned stamp being copied out
@@ -247,6 +269,12 @@ export class CanvasController {
   // How the halo is painted. A machine-local UI preference, never journal data.
   private appearance: AppearanceSettings = DEFAULT_APPEARANCE;
   private capturing = false;
+  // Alt candle magnet: the latched point (scene coords) shown as a dot, and whether the magnet acted
+  // during the current Alt press (then releasing Alt must not toggle the window menu bar).
+  private readonly magnet = new CandleMagnet();
+  private magnetMark: Point | null = null;
+  private magnetUsedThisAlt = false;
+  private lastHover: Point | null = null;
 
   constructor(el: HTMLCanvasElement) {
     this.canvas = new Canvas(el, {
@@ -275,10 +303,31 @@ export class CanvasController {
       }
       return originalSelArea(obj, point);
     };
+    // Alt candle magnet while editing: a dragged line / arrow / measured-move anchor or a rectangle's
+    // horizontal edge latches to the screenshot's candles, exactly as when the shape was first drawn.
+    const transformer = this.canvas as unknown as {
+      _performTransformAction: (e: TPointerEvent, transform: Transform, pointer: Point) => void;
+      _shouldCenterTransform: (target: FabricObject, action: string, modifierKeyPressed: boolean) => boolean;
+    };
+    const originalPerform = transformer._performTransformAction.bind(this.canvas);
+    transformer._performTransformAction = (e: TPointerEvent, transform: Transform, pointer: Point): void => {
+      const mode = editMagnetMode(transform);
+      originalPerform(e, transform, mode ? this.magnetize(e, pointer, mode) : pointer);
+      if (!mode) this.setMagnetMark(null);
+    };
+    // Alt on a rectangle's handle means "magnet", not Fabric's default "scale from the centre".
+    const originalCenter = transformer._shouldCenterTransform.bind(this.canvas);
+    transformer._shouldCenterTransform = (target, action, modifierKeyPressed) =>
+      originalCenter(target, action, modifierKeyPressed && !isRectAnnotation(target));
     this.canvas.on('mouse:down:before', (opt) => this.onDownBefore(opt));
     this.canvas.on('mouse:down', (opt) => this.onDown(opt));
     this.canvas.on('mouse:move', (opt) => this.onMove(opt));
     this.canvas.on('mouse:up', () => this.onUp());
+    // Leaving the canvas forgets the hover point (Fabric's own mouse:out also fires per object).
+    this.canvas.upperCanvasEl.addEventListener('mouseleave', () => {
+      this.lastHover = null;
+      if (!this.drawing) this.setMagnetMark(null);
+    });
     this.canvas.on('object:moving', () => {
       this.didMove = true;
     });
@@ -316,7 +365,10 @@ export class CanvasController {
       this.styleRange = null;
       this.emitSelectionStyle();
     });
-    this.canvas.on('after:render', () => this.drawFlash());
+    this.canvas.on('after:render', () => {
+      this.drawFlash();
+      this.drawMagnetMark();
+    });
     // Resample images at high quality. The 2D context defaults to 'low' (bilinear), which visibly
     // softens any scaled screenshot; 'high' keeps pasted charts crisp. The context resets this flag
     // whenever the backing store is resized (every zoom), so re-apply it each frame. Using the event's
@@ -932,6 +984,7 @@ export class CanvasController {
 
   private applyTool(tool: Tool): void {
     this.tool = tool;
+    this.magnetMark = null;
     this.canvas.isDrawingMode = tool === 'draw';
     this.canvas.selection = tool === 'select';
     for (const obj of this.canvas.getObjects()) {
@@ -1387,7 +1440,9 @@ export class CanvasController {
       return;
     }
     if (this.tool === 'draw') return;
-    const p = this.canvas.getScenePoint(opt.e);
+    const toolMagnet = TOOL_MAGNET[this.tool];
+    const raw = this.canvas.getScenePoint(opt.e);
+    const p = toolMagnet ? this.magnetize(opt.e, raw, toolMagnet) : raw;
     this.startX = p.x;
     this.startY = p.y;
     this.endX = p.x;
@@ -1497,12 +1552,22 @@ export class CanvasController {
       }
       return;
     }
-    if (!this.drawing || !this.draft) return;
+    if (!this.drawing || !this.draft) {
+      // Before pressing, Alt shows where a new shape would start.
+      if (!this.drawing && !this.ghostDrag) {
+        const hoverMagnet = TOOL_MAGNET[this.tool];
+        const hover = this.canvas.getScenePoint(opt.e);
+        this.lastHover = hover;
+        if (hoverMagnet) this.magnetize(opt.e, hover, hoverMagnet);
+      }
+      return;
+    }
     const p = this.canvas.getScenePoint(opt.e);
     let x = p.x;
     let y = p.y;
 
     if (this.tool === 'rect') {
+      ({ x, y } = this.magnetize(opt.e, p, 'y'));
       const rect = this.draft as Rect;
       rect.set({
         left: Math.min(this.startX, x),
@@ -1511,12 +1576,22 @@ export class CanvasController {
         height: Math.abs(y - this.startY),
       });
     } else if (this.tool === 'mm') {
-      const b = this.mmCreatePoint(x, y);
-      setMmFromAnchors(this.draft as MeasuredMove, this.startX, this.startY, b.x, b.y);
+      const mm = this.draft as MeasuredMove;
+      const m = this.magnetize(opt.e, p, 'xy');
+      // Ctrl holds the measured level where it is (latched or not) and only stretches the lines sideways.
+      const by = (opt.e as MouseEvent).ctrlKey ? mmAnchorScene(mm, 'b').y : m.y;
+      const b = this.mmCreatePoint(m.x, by);
+      setMmFromAnchors(mm, this.startX, this.startY, b.x, b.y);
     } else {
-      if (this.tool === 'hline') y = this.startY;
-      if ((this.tool === 'line' || this.tool === 'arrow') && (opt.e as MouseEvent).ctrlKey) {
+      if (this.tool === 'hline') {
+        // The line's height was fixed (and latched) at the press; the drag only sets its length.
+        y = this.startY;
+        this.setMagnetMark(null);
+      } else if ((opt.e as MouseEvent).ctrlKey) {
         [x, y] = snapTo45(this.startX, this.startY, x, y);
+        this.setMagnetMark(null);
+      } else {
+        ({ x, y } = this.magnetize(opt.e, p, 'xy'));
       }
       this.endX = x;
       this.endY = y;
@@ -1526,6 +1601,7 @@ export class CanvasController {
   }
 
   private onUp(): void {
+    this.setMagnetMark(null);
     const linkClick = !this.didMove ? this.pendingLinkClick : null;
     this.pendingLinkClick = null;
     const clickedAnnotation = !this.didMove ? this.pointerSelectionTarget : null;
@@ -1935,6 +2011,76 @@ export class CanvasController {
   /** Choose how the halo is painted (machine-local preference; changes take effect on the next flash). */
   setHighlightAppearance(appearance: AppearanceSettings): void {
     this.appearance = appearance;
+  }
+
+  /** The chart candle colours the Alt magnet looks for (machine-local; undefined = estimate per screenshot). */
+  setCandleColors(up: string | undefined, down: string | undefined): void {
+    this.magnet.setColours(up, down);
+  }
+
+  /** Alt went down: a fresh press, and the latch preview appears at once if a drawing tool hovers a candle. */
+  magnetKeyDown(): void {
+    this.magnetUsedThisAlt = false;
+    const mode = TOOL_MAGNET[this.tool];
+    if (mode && !this.drawing && this.lastHover) this.setMagnetMark(this.snapToCandle(this.lastHover, mode));
+  }
+
+  /**
+   * Alt was released (or the window lost it): the latch disappears. Returns true when a pointer gesture
+   * latched during this press, so the shell can keep that release from also toggling the window menu
+   * bar. The key-down preview alone does not count: a bare Alt tap still reaches the menu bar.
+   */
+  magnetKeyUp(): boolean {
+    const used = this.magnetUsedThisAlt;
+    this.magnetUsedThisAlt = false;
+    this.setMagnetMark(null);
+    return used;
+  }
+
+  /** Snap `p` to a candle while Alt (and not Ctrl) is held, showing the latch; otherwise `p` unchanged. */
+  private magnetize(e: TPointerEvent, p: Point, mode: MagnetMode): Point {
+    const ev = e as MouseEvent;
+    const hit = ev.altKey && !ev.ctrlKey && !ev.metaKey ? this.snapToCandle(p, mode) : null;
+    if (hit) this.magnetUsedThisAlt = true;
+    this.setMagnetMark(hit);
+    return hit ?? p;
+  }
+
+  private snapToCandle(p: Point, mode: MagnetMode): Point | null {
+    const screenshots = this.canvas
+      .getObjects()
+      .filter((o): o is FabricImage => o instanceof FabricImage && o.visible && this.regionOf(o) === 'page');
+    return this.magnet.snap(p, mode, this.canvas.getZoom(), screenshots);
+  }
+
+  private setMagnetMark(mark: Point | null): void {
+    const current = this.magnetMark;
+    if (current === mark || (current && mark && current.x === mark.x && current.y === mark.y)) return;
+    this.magnetMark = mark;
+    this.canvas.requestRenderAll();
+  }
+
+  /** The latch dot: drawn over everything in screen space (constant size at any zoom), never an object. */
+  private drawMagnetMark(): void {
+    const mark = this.magnetMark;
+    if (!mark || this.capturing) return;
+    const vt = this.canvas.viewportTransform;
+    const x = mark.x * vt[0] + vt[4];
+    const y = mark.y * vt[3] + vt[5];
+    const ctx = this.canvas.getContext();
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(x, y, 5.5, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.35)';
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(x, y, 3.5, 0, Math.PI * 2);
+    ctx.fillStyle = '#2962ff';
+    ctx.fill();
+    ctx.restore();
   }
 
   /** Start the transient halo over these objects' live bounds (derived, never persisted). */

@@ -3546,6 +3546,158 @@ button.stats-metric:hover:not(:disabled) {
   box-shadow: inset 0 0 0 1px rgba(26, 22, 16, 0.14);
 }
 
+/* ---- Appearance: candle-magnet colours (a swatch that is a little candle, eyedropper, reset) ---- */
+.general__section-title--spaced {
+  margin-top: 24px;
+}
+
+.modal--sampling {
+  visibility: hidden;
+}
+
+.candlecolors {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.candlecolor {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 6px;
+  border: 1px solid var(--line2);
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+.candlecolor__swatch {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  cursor: pointer;
+  isolation: isolate;
+}
+
+.candlecolor__swatch:hover {
+  border-color: var(--accent-line);
+}
+
+.candlecolor__swatch:focus-within {
+  border-color: var(--accent-line2);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/* The swatch reads as a candle: a wick through a filled body, painted in the chosen colour. */
+.candlecolor__candle {
+  position: relative;
+  width: 10px;
+  height: 16px;
+  border-radius: 1.5px;
+  background: currentColor;
+}
+
+.candlecolor__candle::before {
+  content: '';
+  position: absolute;
+  top: -6px;
+  bottom: -6px;
+  left: 50%;
+  width: 1.5px;
+  margin-left: -0.75px;
+  background: currentColor;
+  z-index: -1;
+}
+
+.candlecolor__candle--auto {
+  color: var(--muted);
+  border: 1px dashed currentColor;
+  background: repeating-linear-gradient(-45deg, transparent 0 2px, rgba(140, 133, 122, 0.45) 2px 3px) #fff;
+}
+
+.candlecolor__candle--auto::before {
+  opacity: 0.6;
+}
+
+.candlecolor__input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.candlecolor__text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.candlecolor__name {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--fg);
+}
+
+.candlecolor__value {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.candlecolor__value--auto {
+  font-family: var(--sans);
+}
+
+.candlecolor__btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--line2);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--fg);
+  cursor: pointer;
+}
+
+.candlecolor__btn:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--accent-text);
+}
+
+.candlecolor__btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.candlecolor__btn--quiet {
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+
+.candlecolor__btn--quiet:hover:not(:disabled) {
+  color: var(--fg);
+}
+
+.general__note--hint {
+  margin-top: 8px;
+}
+
 .ai-access__head,
 .ai-access__editor-head {
   display: flex;

@@ -247,7 +247,7 @@ Expect：
 - **文字 / 绘图样式修改对齐 Office（格式跟随选择 + 部分文字格式 + 粗体）**：Ribbon 的 Draw 样式控件不再是「只写的持久画笔」，而是**选中物的读数**——`onSelectionStyle` 回读单选对象的 stroke / fill / opacity 与文本框的 boxStroke / boxFill / 文字色 / 字号 / 粗体，喂给控件（`selectionStyle ?? 持久默认`）。一条统一原语按**作用范围**分派：文字级三属性（颜色 `fill` / 字号 `fontSize` / 粗体 `fontWeight`）作用于**当前字符选段**（编辑中选了一段 → `setSelectionStyles`），否则作用于**整框**（对象级 `set` + `removeStyle(该属性)` 清掉逐字符残留使其胜出）；边框 / 填充 / 透明度永远整框，天然分类、无 dirty 特判。选段靠**按下控件瞬间快照**（`snapshotTextSelection`，早于失焦——Fabric `exitEditingImpl` 会把选区塌缩）保住，`r.obj === obj` 守卫使陈旧快照无害。新增 `bold` 运行期默认与 Ribbon 粗体按钮（`onMouseDown` 快照 + `preventDefault` 保住编辑态）。逐字符 `styles` / `fontWeight` 是 Fabric Textbox 原生序列化字段，随 `canvas_json` 往返、**无 schema 变更、无迁移**。`editor.spec.ts` 加三项：粗体只作用选中字符且持久、整框粗体覆盖并清 run、格式跟随选择回读。**全套 82 项 e2e 全绿。**
 - **新建与复盘间导航（Ctrl+N + 滚轮）**：全局 **Ctrl/Cmd+N** = 新建空白复盘（`window` keydown、`preventDefault`，等价 `Home → New`）。主画布滚轮先滚动 `.editor__stage` 自身滚轴；**滚到顶 / 底边界后、或页面 fit 无滚轴时**，滚轮进入左栏**上一 / 下一条**复盘（下滚 = 列表下一条、上滚 = 上一条；一次手势一步、450ms 节流；到两端即停）。React 的 `onWheel` 是 passive、不能 `preventDefault`，故在 `.editor__stage` 上挂**非 passive** native `wheel` 监听；节流戳 / 列表 / `switchTo` 走稳定 refs，使处理器恒定、不随每次编辑的 dirty 抖动而重挂。**根因修复**：`switchTo(sameId)` 现为 no-op——此前重开**已打开**的复盘会把 `controllerRef` 置空、却因 `key` 不变而不重挂 `CanvasEditor`，`onReady` 不再触发 → 缩放 / 工具失效（点左栏当前高亮缩略图即复现）。`tests/e2e/navigation.spec.ts` 三项（Ctrl+N 建空白复盘且只建一份；fit 无滚轴时滚轮上 / 下切换；缩放出竖直滚轴后**中段滚动不切换、抵达底边才切换**）兜底；全套 **37 项 e2e 全绿**。
 - **Ctrl 约束对「创建」与「修改」一视同仁（消除创建期特例）**：线 / 箭头按住 Ctrl 吸附到 H / V / 45° 原先**只在初次画线时**生效（`onMove` 的 `snapTo45`）；现在**拖动已存在端点手柄时同样生效**。把 `snapTo45` 提到 `annotations.ts` 导出、由创建路径与端点控制**共用同一约束**（不再是绘制手势的特权）：`attachSegmentControls` 包裹每个 poly 端点控制的 `actionHandler`，当 `ctrlKey` 且是两点线段时，以**对侧固定端点**为锚把指针 `snapTo45` 后再交给 Fabric 原生 handler（锚点场景坐标 = `new Point(pts[a]-pathOffset).transform(calcTransformMatrix())`）。因 `reattachControls` 在 hydrate 时也调它，**旧数据的线一并享受**、且**不改类 / 不改 `canvas_json` 形态**（符合数据契约）。`editor.spec.ts` 加「Ctrl 修改端点也约束」用例（同一手柄：不按 Ctrl 自由、按 Ctrl 吸平）。**研究到的其它创建期特例**：`hline`（水平线工具）只在**创建时**强制 `y=startY`，落地后是普通两点线段（无「我是水平」标记）——现可靠新的编辑期 Ctrl 吸附临时保持水平，若要「永远水平」需在模型里加标记（属数据契约变更，未做）；矩形是**反向不对称**——创建期无 Shift 正方约束，而编辑期缩放角点靠 `uniformScaling:false` 支持 Shift 保持长宽比（未改，待定）。全套 **88 项 e2e 全绿**。
-- **量度目标绘图工具 `MM`（Measured Move / 测量投影）**：三条等距水平线——基准线、量度线（一条腿）、1:1 投影线（两条腿，即「翻倍」目标）；纯**页面像素几何、不绑价格**（符合 V1 不变量，只在截图上量距离）。**两锚点驱动、一个公式覆盖四象限、无特例**：A 在基准线、B 在量度线，`dx=B.x−A.x / dy=B.y−A.y`，`宽=max(|dx|,MM_MIN_WIDTH) / 高=2|dy|`，`mmFlipX=dx<0`（决定锚点在左/右端、线向哪边延伸）、`mmFlipY=dy<0`（决定向上/向下翻倍）；三条线画在盒子的上缘/中线/下缘，投影线派生、无手柄。几何存成**普通轴对齐盒子**（`width/height/left/top` + `mmFlipX/mmFlipY`），`setMmFromAnchors` 被**创建拖拽与端点拖拽共用**，故「修改 = 创建」。**新的 Fabric 子类 `MeasuredMove extends FabricObject`**（`classRegistry` 注册、`_render` 用统一 `stroke` 画三条实线、无填充、无虚线、无逐线层次），`ensureAnnotation` 使其**天然可打标签/可查询/可高亮**（bounds=三线外接盒），走 `TJ_PROPS` 序列化 `mmFlipX/mmFlipY`（**仅 `canvas_json`、无 SQLite schema 变更、无迁移**）。两个圆手柄经 `attachMmControls`（创建时 + `reattachControls` 加载/克隆时都挂）；命中用 Office 式沿线容差带 `measuredMoveContainsPoint`（三条线任一带内即命中，不吃中间空盒），并入 canvas 的 `_pointIsInObjectSelectionArea` 覆盖与 `hitsStamp`。样式经 Ribbon 边色/线宽/透明度调（`applyStylePatch` 的通用 else 分支天然适配：非 Rect 故**不吃 fill、不吃 borderless**，正合「MM 无填充、像线」）。**丢弃是不好的（会丢东西）——MM 永不丢**：`onUp` 恒保留，裸击（无拖）也留一条 `MM_MIN_WIDTH` 宽、零高的平线（可后续拉开）。无 Ctrl（线本就水平）。Ribbon Draw 页加 `tool-mm` 按钮（三横线图标，中线略短）。`editor.spec.ts` 加两项（画 MM→三等距/方向 flag/可标签且编辑=创建改间距不增删；裸击不丢、留最小宽零高）。全套 **90 项 e2e 全绿**。
+- **量度目标绘图工具 `MM`（Measured Move / 测量投影）**：三条等距水平线——基准线、量度线（一条腿）、1:1 投影线（两条腿，即「翻倍」目标）；纯**页面像素几何、不绑价格**（符合 V1 不变量，只在截图上量距离）。**两锚点驱动、一个公式覆盖四象限、无特例**：A 在基准线、B 在量度线，`dx=B.x−A.x / dy=B.y−A.y`，`宽=max(|dx|,MM_MIN_WIDTH) / 高=2|dy|`，`mmFlipX=dx<0`（决定锚点在左/右端、线向哪边延伸）、`mmFlipY=dy<0`（决定向上/向下翻倍）；三条线画在盒子的上缘/中线/下缘，投影线派生、无手柄。几何存成**普通轴对齐盒子**（`width/height/left/top` + `mmFlipX/mmFlipY`），`setMmFromAnchors` 被**创建拖拽与端点拖拽共用**，故「修改 = 创建」。**新的 Fabric 子类 `MeasuredMove extends FabricObject`**（`classRegistry` 注册、`_render` 用统一 `stroke` 画三条实线、无填充、无虚线、无逐线层次），`ensureAnnotation` 使其**天然可打标签/可查询/可高亮**（bounds=三线外接盒），走 `TJ_PROPS` 序列化 `mmFlipX/mmFlipY`（**仅 `canvas_json`、无 SQLite schema 变更、无迁移**）。两个圆手柄经 `attachMmControls`（创建时 + `reattachControls` 加载/克隆时都挂）；命中用 Office 式沿线容差带 `measuredMoveContainsPoint`（三条线任一带内即命中，不吃中间空盒），并入 canvas 的 `_pointIsInObjectSelectionArea` 覆盖与 `hitsStamp`。样式经 Ribbon 边色/线宽/透明度调（`applyStylePatch` 的通用 else 分支天然适配：非 Rect 故**不吃 fill、不吃 borderless**，正合「MM 无填充、像线」）。**丢弃是不好的（会丢东西）——MM 永不丢**：`onUp` 恒保留，裸击（无拖）也留一条 `MM_MIN_WIDTH` 宽、零高的平线（可后续拉开）。Ctrl 不约束角度（线本就水平），而是让被拖锚点保持自身高度、只横向移动，用来在不改量度腿的前提下把三条线拉长（创建与端点编辑同一规则，见 Slice 13）。Ribbon Draw 页加 `tool-mm` 按钮（三横线图标，中线略短）。`editor.spec.ts` 加两项（画 MM→三等距/方向 flag/可标签且编辑=创建改间距不增删；裸击不丢、留最小宽零高）。全套 **90 项 e2e 全绿**。
 - **端点手柄抓取区放大（可点区大、可见点不变）**：线 / 箭头 / MM 两端"经常点不到"。`annotations.ts` 的 `enlargeHandleHit(control)` 把控件 `sizeX/sizeY=20`、`touchSizeX/Y=30`（屏幕 px、zoom 无关）放大 hit 盒，同时把 `control.render` 换成自写的 `renderHandleDot`——按 `cornerSize` 画小圆点、**无视 sizeX**（因 `renderCircleControl` 的可见半径= `sizeX||cornerSize`，只调 sizeX 会连圆点一起撑大）。`attachSegmentControls`（poly 端点）与 `attachMmControls`（MM a/b）都调它。离端点/线体带外按下仍能抓端点：Fabric `findTarget` 先查 `activeObject.findControl(pointer)`，命中控件即进 transform。`editor.spec.ts` 加两项（离端点 8px 抓线→变斜；离 MM handle 8px 抓→height 变、A 不动）。全套 **93 项 e2e 全绿**。
 - **MM 两端点对称（修复"拖一端推另一端"）**：原 `setMmFromAnchors` 把 `width` 夹到 `MM_MIN_WIDTH`、且 `left/top` 锚在第一参 A 上——拖 A 靠近 B 时按最小宽从 A 撑开，把"固定"的 B **推走**（拖 B 却不推 A），即用户说的"规定谁必须在左/右"、不对称。**修复：`setMmFromAnchors` 去掉 clamp（`width=|dx|`，可为 0），每个锚点精确落在自己的点、谁都不特权、左右自由穿越**。最小宽度降为**创建期专属**：controller `mmCreatePoint` 只在 onDown/onMove 的 mm 分支把第二点夹到离起点 ≥`MM_MIN_WIDTH`（裸击/近竖直拖仍留可抓的宽度）；编辑期用原始 pointer、无最小值。`editor.spec.ts` 加「endpoints are symmetric」（拖 A 到 B 同列→B 不动 + A 到达 B 列；已回归验证旧 clamp 下该测试 fail）。全套 **94 项 e2e 全绿**。
 
@@ -1832,3 +1832,54 @@ searchText(query: string): Promise<TextSearchResult>;   // 'store:search-text'
 - renderer：`shell/SearchPanel.tsx`（防抖 110ms、过期请求丢弃、旧结果变淡不闪空、键盘导航、组头 / 命中 / 标题三种激活）；`App.tsx` 接 Ctrl+F、Esc（焦点不在字段且无弹层时）、打开前提交并保存正在编辑的文字、`contentRevision`（每次 canvas 保存成功后递增）与 `queryRevision` 共同驱动结果刷新、跨页 pending flash（`contextKey: null` 表示与左栏无关）、卡片让路；`canvasController` 新增 `annotationClientRect` / `highlightDurationMs`；Ribbon 标签行右侧新增 Search 开关按钮；`overlays.ts` 新增 `anyOverlayOpen`。
 - 顺带修正与本功能紧耦合的一处：全局 `paste` 处理器过去不看事件目标，焦点在应用输入框（如搜索框）里粘贴时会被劫持进画布上选中的文本框；现在应用的文字输入框（text / search 等类型、textarea、contenteditable）内的粘贴交给该输入框本身，Fabric 的隐藏 textarea、滑块与取色器保持原有的"贴到画布"行为。
 - 验证：`npm run typecheck`、`npm run lint`、`npm run test:unit`（70/70）与全量 `npx playwright test`（157/157，含新增 `search.spec.ts` 3 项）全绿。
+
+## 16. Slice 13：K 线磁铁吸附 —— 按住 Alt，线条贴到蜡烛的高低点与实体边缘
+
+目标：在静态 K 线截图上画线时，像 TradingView 的磁铁模式那样，让端点"自己落到"最近那根蜡烛的高点、低点或实体上下沿，而不必放大去对像素。截图只是像素，没有价格 / 时间数据；磁铁从截图像素里**近似识别**蜡烛，追求"多数情况下手感对"，不追求覆盖所有图表样式。它只是绘图时的一种手感辅助，不产生任何持久数据。
+
+### 用户动作流程与直觉逻辑
+
+用户在 Draw 里选了直线，想从一根长下影线的最低点连到另一根的最高点。他**按住 Alt**：鼠标靠近一根蜡烛时，最近的特征点上出现一个**小圆点**（白圈蓝心），这就是"按下去会落在哪里"的预告。他按下、拖动，起点已经贴在影线末端；拖到另一根蜡烛附近，终点也被圆点吸住；松手，线就以两个精确的端点落下。**松开 Alt 或把鼠标移开吸附半径，圆点消失、线条立刻回到自由跟随光标**——吸附是"按住才有"的临时手感，不是一个会忘记关掉的模式，所以平时画线绝不会被意外拉偏。
+
+靠近一根蜡烛时，候选是高点、低点、实体上沿、实体下沿四个水平位，横坐标都是蜡烛中心；**影线端点优先**：光标在影线末端与实体边缘之间时，先吸影线端点，只有正好落在实体边缘附近时才吸实体边缘——复盘里最常连的是极值点。吸附半径是固定的屏幕距离（约 12 px），缩放画布不会让"手感距离"变化。
+
+每种工具吸的是它真正需要的那一维：直线 / 箭头的端点吸 xy；水平线在按下时把高度吸到某个价位，之后拖动只改长度；Measured Move 的两个锚点吸 xy；矩形吸上下边（y），左右边保持自由，方便框住一段 K 线的高低区间。编辑已有图形时同样适用：按住 Alt 拖直线 / 箭头 / MM 的端点手柄吸 xy，拖未旋转矩形的角或上下边手柄吸 y（此时 Alt 不再触发"以中心缩放"，与"按住 Alt 吸附"保持唯一含义）。文本框与自由画笔不吸。Ctrl 的 45° 约束与 Alt 同时按下时 Ctrl 优先——约束角度是更明确的意图。
+
+量 a-b 的 MM 时，三条线往往要比 a、b 之间更长，才能看到后面的价格何时触及目标，但不能无限延伸。所以 Ctrl 在 MM 上的含义是**保持高度、只横向拉**：按住 Alt 从 a 拖到 b，两个锚点吸住；不松鼠标再按下 Ctrl，B 冻结在按下 Ctrl 那一刻的高度（即吸住后的值），继续往右拖，三条线只变长、量度腿纹丝不动。之后选中 MM，按住 Ctrl 拖 A 手柄向左拉、拖 B 手柄向右拉，同样只改长度。这与直线上 Ctrl 的"约束方向"是同一个心智：MM 的线本来就水平，约束就是"只许横向"。锚点的横坐标画完后只决定线的左右范围，没有其它可见含义，因此不需要单独的延长手柄或新字段。
+
+不同截图的蜡烛颜色差别很大。默认"自动识别"会从图里高窄结构的饱和色相里估出阳线 / 阴线两种颜色；黑白、灰色这类不饱和主题无法与文字和网格区分，自动识别会主动放弃。用户可以在 **Home → Settings → Appearance → Candle magnet** 里为阳线、阴线分别指定颜色：点色块用系统取色器，或点吸管按钮直接从画布上的截图里吸色（吸色期间设置对话框暂时隐去，Esc 只取消吸色、不关闭设置）；每张卡片显示一根该颜色的小蜡烛与色值，× 恢复自动识别。指定颜色后识别明显更准，也覆盖黑灰蜡烛。
+
+Alt 在 Windows 上还会切换自动隐藏的菜单栏：只有**真正吸住过**（按住 Alt 的指针手势确实落到了蜡烛上）的 Alt 松开才不弹出菜单栏；单独轻点 Alt——哪怕当时绘图工具正悬停在蜡烛上、出现了预告圆点——仍像以前一样切换菜单栏。AltGr（Windows 上表现为 Ctrl+Alt）用于输入字符，不触发磁铁；设置等对话框打开时 Alt 也不触发磁铁。
+
+### 契约
+
+- **派生、不持久**：识别结果是按截图对象（`HTMLImageElement`）缓存在内存里的蜡烛列表（`WeakMap`），从不写入 DB、`canvas_json`、tag、result、统计或 AI Access；没有 schema、migration 或 canvas 格式变化。吸附只决定绘制时端点落在哪里，落下后的图形就是普通标注，和手画的一模一样。
+- **坐标**：识别在截图源像素上进行，特征位落在像素中心（行 + 0.5）；页面坐标与源像素之间用该图片对象的完整 Fabric 变换（含平移、缩放、裁剪）互相映射。吸附半径按图片在两个轴上各自的缩放换算成源像素，横竖拉伸比例不同的截图手感依旧一致；只有完整落在可见裁剪区内的蜡烛参与吸附。只考虑页面区域里可见的截图；多张截图叠放时取光标下最上层那张。不绑定价格 / 时间轴。
+- **识别（纯函数 `editor/candleSnap.ts`）**：以背景色到蜡烛色的投影对像素分类，每个像素归到它最贴近的那条"背景→蜡烛色"连线上（两种蜡烛色与背景接近共线时也不会互相吞掉）；按列找竖直连通的影线与实体，再用两侧背景探测、行对称、细条 / 虚线过滤与包含去重排除文字、水平线、虚线参考线与填充的注释框。`detectCandles(image, colours?)` 与 `nearestCandleLevel(candles, x, y, radius | {x, y})` 都是同步纯函数。尚未解码完成的图片不缓存"无蜡烛"，之后的移动会重试。
+- **外观配置**：`AppearanceSettings` 新增可选 `candleUpColor?` / `candleDownColor?`（小写 `#rrggbb`）；缺省即"自动识别"。属于本机 `config.json` 的外观偏好，不随日志文件夹同步；读写两端都校验格式，非法值按缺省处理。旧版本应用读到这两个键会忽略它们——向前、向后都兼容，不是数据契约变更。
+
+### 边界与明确不做
+
+- 属于 **Canvas/annotation 层**（绘制与手柄编辑时的指针修正）；颜色偏好属于本机外观配置。
+- 不吸附到已有标注；不做价格 / 时间绑定、K 线结构化数据、OHLC 读数或蜡烛计数；不识别指标线、成交量柱、Heikin-Ashi / 美国线等其他图形；不做常驻的磁铁模式开关。识别失败时只是"不吸"，绝不阻断绘制。
+
+### Scenario-based tests
+
+`tests/unit/candleSnap.test.ts`（纯函数）
+
+- 合成图上自动估色识别每根阳线 / 阴线的高低点与实体边；同色的实线水平线与虚线参考线不被当成蜡烛；黑 / 灰蜡烛只有在指定颜色时才识别；深色背景同样成立；一种蜡烛色恰好介于背景与另一种之间时两种都保留；吸附优先影线端点、正好在实体边缘时吸实体边、超出半径即释放；横竖半径不同时各轴按自己的半径释放。
+
+`tests/e2e/candle-magnet.spec.ts`（真实应用）
+
+- 按住 Alt 画直线，两个端点精确落在两根蜡烛的高点 / 低点；同样的手势不按 Alt 时端点保持光标位置；用过磁铁的 Alt 松开不弹出菜单栏（经 Electron 原生输入路径验证，该断言在去掉抑制后会失败）。
+- 按住 Alt 画水平线，两端都落在蜡烛低点且保持水平。
+- 按住 Alt 画 MM，A、B 吸到两根蜡烛的高点 / 低点；再按 Ctrl 继续向右下方拖，B 的高度不变、线只变长；按住 Ctrl 向左下方拖 A 手柄，A 的高度与 B 完全不变、只向左延伸（任一路径去掉冻结，该测试都会失败）。
+- 黑 / 灰蜡烛截图在自动识别下不吸；在 Settings 里用取色器指定颜色后同一手势吸住高点；颜色持久在本机配置、重启后仍在，× 恢复自动识别后键被移除。
+- 单独轻点 Alt（即使直线工具正悬停在蜡烛上、出现预告圆点）仍切换自动隐藏的菜单栏（该断言在"预告也算用过磁铁"时会失败）。
+
+**实现状态（已落地）**
+
+- 识别：`editor/candleSnap.ts`（纯函数，含自动估色、投影分类、影线追踪与各类过滤）；`editor/candleMagnet.ts`（`CandleMagnet`：页面↔源像素映射、按图片缓存、屏幕恒定半径）。
+- 接线：`canvasController.ts` 的 `TOOL_MAGNET` 按工具决定吸附维度；按下 / 拖动时修正指针，覆写 `_performTransformAction` 让手柄编辑同样吸附，覆写 `_shouldCenterTransform` 使 Alt 不再触发矩形中心缩放；`after:render` 在屏幕空间画吸附圆点（生成缩略图时不画）；`magnetKeyDown` / `magnetKeyUp` / `setCandleColors`。`CanvasEditor.tsx` 监听 Alt 按下 / 松开与窗口失焦，真正吸住过的 Alt 松开 `preventDefault` 以免切换菜单栏。
+- 配置：`shared/appearance.ts`（可选颜色键与 `isHexColor`）、`main/store/validation.ts`、`main/appConfig.ts`；Settings 的 Candle magnet 区块在 `shell/GeneralSettingsDialog.tsx`（取色器、`EyeDropper` 吸管——等对话框真正隐去两帧后再打开、恢复自动）。
+- 验证：`npm run typecheck`、`npm run lint`、`npm run test:unit`（79/79，其中 `candleSnap` 9 个）、`npm run build` 后 `npx playwright test` 全量 162/162 通过；真实 TradingView 截图识别约 105 根蜡烛、约 150 ms（首次悬停时计算一次并缓存）。

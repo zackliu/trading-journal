@@ -47,9 +47,16 @@ export const tagSchema = tag;
 export const workspacePathSchema = z.string().min(1).max(4096);
 
 // How the derived browse highlight is painted — a machine-local UI preference, never journal data.
+const hexColorSchema = z
+  .string()
+  .regex(/^#[0-9a-f]{6}$/i)
+  .transform((value) => value.toLowerCase());
+
 export const appearanceSchema = z.object({
   highlightStyle: z.enum(HIGHLIGHT_STYLES),
   highlightAccent: z.enum(HIGHLIGHT_ACCENTS),
+  candleUpColor: hexColorSchema.optional(),
+  candleDownColor: hexColorSchema.optional(),
 });
 
 // Vocabulary registry payloads. Group / value ids are the stable kebab keys.

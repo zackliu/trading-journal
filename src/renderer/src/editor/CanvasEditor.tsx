@@ -80,16 +80,30 @@ export function CanvasEditor({ entryId, appearance, onReady, onLoaded, onLoadErr
       // Behind an open dialog the page is not visible, so deleting the selection there would be an
       // invisible (and auto-saved) edit. The dialog owns the keyboard until it closes.
       if (blockingOverlayOpen()) return;
+      // AltGr arrives as Ctrl+Alt on Windows: it types a character, it is not the magnet.
+      if (e.key === 'Alt' && !e.repeat && !e.ctrlKey && !e.metaKey) controller.magnetKeyDown();
       if ((e.key === 'Delete' || e.key === 'Backspace') && !isTextTarget(e.target)) {
         controller.deleteSelected();
       }
     };
+    // An Alt release that ends a magnet gesture must not also toggle the auto-hidden window menu bar;
+    // a bare Alt tap still does, as before.
+    const onKeyUp = (e: KeyboardEvent): void => {
+      if (e.key === 'Alt' && controller.magnetKeyUp()) e.preventDefault();
+    };
+    const onBlur = (): void => {
+      controller.magnetKeyUp();
+    };
     window.addEventListener('keydown', onKey);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
 
     return () => {
       disposed = true;
       resizeObs.disconnect();
       window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
       controller.dispose();
       controllerRef.current = null;
     };
@@ -97,6 +111,7 @@ export function CanvasEditor({ entryId, appearance, onReady, onLoaded, onLoadErr
 
   useEffect(() => {
     controllerRef.current?.setHighlightAppearance(appearance);
+    controllerRef.current?.setCandleColors(appearance.candleUpColor, appearance.candleDownColor);
   }, [appearance, entryId]);
 
   // Wheel over the stage scrolls it; once it can't scroll further that way (or the page fits with no

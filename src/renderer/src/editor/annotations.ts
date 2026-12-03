@@ -332,8 +332,9 @@ function mmAnchorLocal(obj: MeasuredMove, which: 'a' | 'b'): Point {
   return new Point(obj.mmFlipX ? -w / 2 : w / 2, 0);
 }
 
-/** An anchor's current scene position — used to hold one end fixed while the other end is dragged. */
-function mmAnchorScene(obj: MeasuredMove, which: 'a' | 'b'): Point {
+/** An anchor's current scene position — used to hold one end fixed while the other end is dragged, and
+ * to hold a dragged anchor's own height while Ctrl stretches the lines sideways. */
+export function mmAnchorScene(obj: MeasuredMove, which: 'a' | 'b'): Point {
   return mmAnchorLocal(obj, which).transform(obj.calcTransformMatrix());
 }
 
@@ -376,8 +377,10 @@ export function measuredMoveContainsPoint(obj: MeasuredMove, scenePoint: Point):
 }
 
 /** Give a measured move its two endpoint handles (A on the base line, B on the measured line). The
- * lines are always horizontal, so there is no Ctrl constraint; dragging a handle rebuilds the box from
- * that anchor and the fixed opposite anchor — the same geometry function as the create drag. */
+ * lines are always horizontal, so Ctrl does not snap an angle: it keeps the dragged anchor at its own
+ * height and only moves it sideways — stretching the three lines without touching the measured leg.
+ * Dragging a handle rebuilds the box from that anchor and the fixed opposite anchor — the same geometry
+ * function as the create drag. */
 export function attachMmControls(obj: FabricObject): void {
   if (!(obj instanceof MeasuredMove)) return;
   obj.objectCaching = false;
@@ -390,11 +393,12 @@ export function attachMmControls(obj: FabricObject): void {
         const mm = o as MeasuredMove;
         return mmAnchorLocal(mm, which).transform(mm.calcTransformMatrix()).transform(mm.getViewportTransform());
       },
-      actionHandler: (_eventData, transform, x, y) => {
+      actionHandler: (eventData, transform, x, y) => {
         const mm = transform.target as MeasuredMove;
         const fixed = mmAnchorScene(mm, which === 'a' ? 'b' : 'a');
-        if (which === 'a') setMmFromAnchors(mm, x, y, fixed.x, fixed.y);
-        else setMmFromAnchors(mm, fixed.x, fixed.y, x, y);
+        const height = (eventData as MouseEvent).ctrlKey ? mmAnchorScene(mm, which).y : y;
+        if (which === 'a') setMmFromAnchors(mm, x, height, fixed.x, fixed.y);
+        else setMmFromAnchors(mm, fixed.x, fixed.y, x, height);
         return true;
       },
     });

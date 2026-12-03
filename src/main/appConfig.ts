@@ -2,7 +2,13 @@ import { app } from 'electron';
 import { accessSync, constants, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AiPromptTemplate } from '../shared/aiAccess';
-import { DEFAULT_APPEARANCE, isHighlightAccent, isHighlightStyle, type AppearanceSettings } from '../shared/appearance';
+import {
+  DEFAULT_APPEARANCE,
+  isHexColor,
+  isHighlightAccent,
+  isHighlightStyle,
+  type AppearanceSettings,
+} from '../shared/appearance';
 import type { WorkspaceState } from '../shared/domain';
 
 /**
@@ -55,6 +61,8 @@ function parseAppearanceConfig(raw: unknown): AppearanceSettings | undefined {
     highlightAccent: isHighlightAccent(record.highlightAccent)
       ? record.highlightAccent
       : DEFAULT_APPEARANCE.highlightAccent,
+    ...(isHexColor(record.candleUpColor) ? { candleUpColor: record.candleUpColor.toLowerCase() } : {}),
+    ...(isHexColor(record.candleDownColor) ? { candleDownColor: record.candleDownColor.toLowerCase() } : {}),
   };
 }
 
